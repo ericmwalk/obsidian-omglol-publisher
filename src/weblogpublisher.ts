@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors";
 import { App, MarkdownView, Notice, Plugin, TFile, TFolder, requestUrl, normalizePath, FuzzySuggestModal, Modal, ButtonComponent, parseYaml, stringifyYaml, moment as obsidianMoment } from "obsidian";
 import { CombinedSettings } from "./types";
 import { WeblogFrontmatterModal, WeblogFrontmatterValues } from "./weblogfrontmattermodal";
@@ -340,7 +341,10 @@ export class WeblogPublisher {
         : new Date().toISOString().split("T")[0];
 
       const entryMetadata = this.parseEntryMetadata(entry.metadata);
-      const slug = entryMetadata.slug ?? this.slugify(entry.title ?? entryId);
+      const rawSlug = entryMetadata.slug;
+      const slug = typeof rawSlug === "string" && rawSlug.trim() !== ""
+        ? rawSlug.trim()
+        : this.slugify(entry.title ?? entryId);
       const title: string = entry.title ?? "";
       const body: string = entry.body ?? "";
 
@@ -645,6 +649,12 @@ export class WeblogPublisher {
     return `${titleLine}Slug: ${slug}\n${extraLines}Date: ${date}\n${validTypeLine}${statusLine}${templateLine}${tagsLine}\n${bodyContent}`;
   }
 
+  private formatMetadataValue(value: unknown): string {
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    return "";
+  }
+
   private buildExtraMetadataLines(metadata: Record<string, unknown>): string {
     let lines = "";
     for (const key of Object.keys(metadata)) {
@@ -653,11 +663,13 @@ export class WeblogPublisher {
       const value = metadata[key];
       if (value === null || value === undefined || value === "") continue;
       // mastodon: holds the toot's link, or "skip". Only a link is worth publishing.
-      if (key.toLowerCase() === "mastodon" && !/^https?:\/\//.test(String(value))) continue;
+      if (key.toLowerCase() === "mastodon" && !(typeof value === "string" && /^https?:\/\//.test(value))) continue;
 
+      // Only plain values (and lists of them) are published. A nested field
+      // like `location: {city: ...}` is skipped rather than sent as "[object Object]".
       const formatted = Array.isArray(value)
-        ? value.join(", ")
-        : String(value).trim();
+        ? value.map((v) => this.formatMetadataValue(v)).filter((v) => v !== "").join(", ")
+        : this.formatMetadataValue(value);
       if (!formatted) continue;
 
       const label = key.charAt(0).toUpperCase() + key.slice(1);
@@ -939,7 +951,7 @@ export class WeblogPublisher {
         return { file, link: url };
       } catch (error) {
         console.error("Mastodon post failed:", error);
-        new Notice(`❌ Weblog post is up, but Mastodon failed: ${error instanceof Error ? error.message : error}. Use "Post this weblog post to Mastodon" to try again.`, 10000);
+        new Notice(`❌ Weblog post is up, but Mastodon failed: ${errorMessage(error)}. Use "Post this weblog post to Mastodon" to try again.`, 10000);
       }
       return { file, link };
     } catch (error) {

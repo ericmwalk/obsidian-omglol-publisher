@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors";
 import { App, PluginSettingTab, Setting, setIcon, FuzzySuggestModal, TFolder, Notice } from "obsidian";
 import OmglolPublish from "./main";
 import { MastodonPoster } from "./mastodonposter";
@@ -404,7 +405,7 @@ export class SettingsTab extends PluginSettingTab {
                 }
               } catch (error) {
                 console.error("Failed to verify post path format:", error);
-                new Notice(`Failed to reach omg.lol to verify: ${error instanceof Error ? error.message : error}`);
+                new Notice(`Failed to reach omg.lol to verify: ${errorMessage(error)}`);
               } finally {
                 button.setDisabled(false);
               }
@@ -546,7 +547,7 @@ export class SettingsTab extends PluginSettingTab {
               try {
                 new Notice(`✅ Connected as ${await poster.verify()}`);
               } catch (error) {
-                new Notice(`❌ ${error instanceof Error ? error.message : error}`);
+                new Notice(`❌ ${errorMessage(error)}`);
               } finally {
                 button.setDisabled(false);
               }

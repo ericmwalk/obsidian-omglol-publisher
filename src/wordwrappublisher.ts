@@ -10,6 +10,7 @@
 // when there is one (it can't touch anything else on the account), otherwise
 // the omg.lol API key. Wordwrap posts to Mastodon itself; we only send yes/no.
 
+import { errorMessage } from "./errors";
 import { App, ButtonComponent, Modal, Notice, Setting, TFile, requestUrl } from "obsidian";
 import { CombinedSettings } from "./types";
 import { OmglolPublish } from "./main";
@@ -210,7 +211,7 @@ export class WordwrapPublisher {
       await work();
     } catch (error) {
       console.error("Wordwrap:", error);
-      new Notice(`❌ Wordwrap: ${error instanceof Error ? error.message : error}`, 10000);
+      new Notice(`❌ Wordwrap: ${errorMessage(error)}`, 10000);
     } finally {
       this.plugin.postingNotes.delete(file);
     }

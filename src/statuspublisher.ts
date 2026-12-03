@@ -1,3 +1,4 @@
+import { errorMessage } from "./errors";
 import { App, ButtonComponent, Modal, Notice, TFile, requestUrl, moment as obsidianMoment, normalizePath } from "obsidian";
 import { CombinedSettings } from "./types";
 import { OmglolPublish } from "./main";
@@ -166,7 +167,7 @@ export class StatusPublisher {
       new Notice("🔁 Status updated on status.lol.");
     } catch (error) {
       console.error("Status update failed:", error);
-      new Notice(`❌ Couldn't update the status on status.lol: ${error instanceof Error ? error.message : error}`);
+      new Notice(`❌ Couldn't update the status on status.lol: ${errorMessage(error)}`);
       return;
     }
 
@@ -256,7 +257,7 @@ export class StatusPublisher {
     } catch (error) {
       console.error("Post failed:", error);
       if (existing) {
-        new Notice(`❌ Couldn't post to status.lol: ${error instanceof Error ? error.message : error}`);
+        new Notice(`❌ Couldn't post to status.lol: ${errorMessage(error)}`);
         return;
       }
       new Notice("Failed to post. Saving locally.");
