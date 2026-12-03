@@ -2,7 +2,7 @@
 // (Mastodon → Preferences → Development). No OAuth flow needed.
 
 import { requestUrl, RequestUrlResponse } from "obsidian";
-import GraphemeSplitter from "grapheme-splitter";
+import { countGraphemes } from "./graphemes";
 import { CombinedSettings, MastodonVisibility } from "./types";
 
 export interface TootImage {
@@ -103,7 +103,7 @@ export class MastodonPoster {
   /** Characters as Mastodon counts them: graphemes, with each link as 23. */
   countCharacters(text: string): number {
     const counted = text.replace(URL_PATTERN, "x".repeat(LINK_LENGTH));
-    return new GraphemeSplitter().countGraphemes(counted);
+    return countGraphemes(counted);
   }
 
   /** The instance's toot length limit (500 on most servers). */

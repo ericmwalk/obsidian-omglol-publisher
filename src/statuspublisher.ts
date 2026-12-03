@@ -1,7 +1,7 @@
 import { App, ButtonComponent, Modal, Notice, TFile, requestUrl, moment as obsidianMoment, normalizePath } from "obsidian";
 import { CombinedSettings } from "./types";
 import { OmglolPublish } from "./main";
-import GraphemeSplitter from "grapheme-splitter";
+import { splitGraphemes } from "./graphemes";
 import { getDailyNote, createDailyNote, getAllDailyNotes } from "obsidian-daily-notes-interface";
 import { StatusPostChoices, StatusPostModal } from "./statuspostmodal";
 
@@ -272,8 +272,7 @@ export class StatusPublisher {
 
   private getDataToPost(text: string, skipMastodon: boolean, externalUrl?: string): string {
     const trimmed = text.trim();
-    const splitter = new GraphemeSplitter();
-    const graphemes = splitter.splitGraphemes(trimmed);
+    const graphemes = splitGraphemes(trimmed);
 
     const emojiGraphemes: string[] = [];
     for (const g of graphemes) {
