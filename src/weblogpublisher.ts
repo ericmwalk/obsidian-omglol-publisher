@@ -1,3 +1,4 @@
+import { textValue } from "./values";
 import { errorMessage } from "./errors";
 import { App, MarkdownView, Notice, Plugin, TFile, TFolder, requestUrl, normalizePath, FuzzySuggestModal, Modal, ButtonComponent, parseYaml, stringifyYaml, moment as obsidianMoment } from "obsidian";
 import { CombinedSettings } from "./types";
@@ -236,7 +237,7 @@ export class WeblogPublisher {
       const entryId = metadata.entry;
 
 
-      const type = metadata.type?.trim();
+      const type = typeof metadata.type === "string" ? metadata.type.trim() : "";
 
       const rawBody = this.stripFrontmatter(content);
       const resolvedPathFormat = pathFormat ?? await this.getPostPathFormat();
@@ -629,14 +630,14 @@ export class WeblogPublisher {
   }
 
   // The text sent to the weblog API: metadata lines, a blank line, then the body.
-  private composePost(metadata: Record<string, any>, slug: string, date: string, bodyContent: string): string {
-    const title = String(metadata.title ?? "").trim();
+  private composePost(metadata: Record<string, unknown>, slug: string, date: string, bodyContent: string): string {
+    const title = textValue(metadata.title).trim();
     const titleLine = title ? `Title: ${title}\n` : "";
 
-    const type = metadata.type?.trim();
+    const type = typeof metadata.type === "string" ? metadata.type.trim() : "";
     const validTypeLine = type && type.toLowerCase() !== "post" ? `Type: ${type}\n` : "";
 
-    const apiStatus = metadata.status?.trim();
+    const apiStatus = typeof metadata.status === "string" ? metadata.status.trim() : "";
     const statusLine = apiStatus ? `Status: ${apiStatus}\n` : "";
 
     const templateKey = Object.keys(metadata).find((k: string) => k.toLowerCase() === "template");
@@ -762,9 +763,9 @@ export class WeblogPublisher {
   // ===== Mastodon =====
 
   /** A post that just went public is offered once, unless it's older than the cutoff or already handled. */
-  private shouldOfferMastodon(metadata: Record<string, any>, date: string): boolean {
+  private shouldOfferMastodon(metadata: Record<string, unknown>, date: string): boolean {
     if (!this.mastodon.isConfigured) return false;
-    if (String(metadata.mastodon ?? "").trim()) return false; // already posted, or skipped
+    if (textValue(metadata.mastodon).trim()) return false; // already posted, or skipped
     const since = this.settings.mastodonSince?.trim();
     return !since || this.getSafeDate(date) >= since;
   }
@@ -822,11 +823,11 @@ export class WeblogPublisher {
    */
   private async offerMastodon(
     file: TFile,
-    post: { metadata: Record<string, any>; entryId: string; slug: string; date: string; body: string; link: string }
+    post: { metadata: Record<string, unknown>; entryId: string; slug: string; date: string; body: string; link: string }
   ) {
     const draft: TootDraft = {
       text: await this.mastodon.renderToot({
-        title: String(post.metadata.title ?? ""),
+        title: textValue(post.metadata.title),
         link: post.link,
         body: post.body,
         tags: this.publishedTags(post.metadata.tags),
@@ -846,7 +847,7 @@ export class WeblogPublisher {
 
   /** Publishes the entry again so the toot's link reaches omg.lol as a Mastodon: metadata line. */
   private async addMastodonLinkToEntry(
-    post: { metadata: Record<string, any>; entryId: string; slug: string; date: string; body: string },
+    post: { metadata: Record<string, unknown>; entryId: string; slug: string; date: string; body: string },
     url: string
   ) {
     try {
@@ -881,7 +882,7 @@ export class WeblogPublisher {
     const now = moment();
     const date = now.format("YYYY-MM-DD HH:mm");
     const slug = this.slugify(text) || now.format("HHmm");
-    const metadata: Record<string, any> = { date, status: "published", tags: ["Status"] };
+    const metadata: Record<string, unknown> = { date, status: "published", tags: ["Status"] };
     let file: TFile;
 
     if (existing) {
@@ -1265,7 +1266,7 @@ private async warnAndConfirm(unresolvedLinks: string[], imageEmbeds: string[]): 
 }
 
 /** True when the post is tagged Status (tags as a list or a comma-separated string). */
-private isStatusPost(metadata: Record<string, any> | undefined): boolean {
+private isStatusPost(metadata: Record<string, unknown> | undefined): boolean {
   const tags = metadata?.tags;
   const list: unknown[] = Array.isArray(tags) ? tags : typeof tags === "string" ? tags.split(",") : [];
   return list.some((tag) => String(tag).trim().replace(/^#/, "").toLowerCase() === "status");

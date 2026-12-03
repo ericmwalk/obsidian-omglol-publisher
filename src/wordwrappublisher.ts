@@ -237,9 +237,9 @@ export class WordwrapPublisher {
       throw: false,
     });
 
-    let json: any = null;
+    let json: WordwrapResponse | null = null;
     try {
-      json = resp.json;
+      json = resp.json as WordwrapResponse;
     } catch {
       // not JSON
     }
@@ -252,6 +252,12 @@ export class WordwrapPublisher {
   }
 }
 
+/** The parts of an omg.lol API reply this file reads. */
+interface WordwrapResponse {
+  request?: { success?: boolean };
+  response?: { message?: string; entry?: WordwrapEntry };
+}
+
 /**
  * The Mastodon post's link from an entry, if the API gives one. The docs only
  * show `mastodon: null`, so accept a plain URL or an object with a url.
@@ -261,7 +267,8 @@ function mastodonLink(value: unknown): string | null {
   if (value && typeof value === "object") {
     const v = value as Record<string, unknown>;
     for (const key of ["url", "uri", "link"]) {
-      if (typeof v[key] === "string" && /^https?:\/\//.test(v[key] as string)) return v[key] as string;
+      const link = v[key];
+      if (typeof link === "string" && /^https?:\/\//.test(link)) return link;
     }
   }
   return null;

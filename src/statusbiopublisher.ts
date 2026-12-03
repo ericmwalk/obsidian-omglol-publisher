@@ -175,7 +175,7 @@ export class StatusBioPublisher {
       });
 
       new Notice("Status.lol bio updated successfully");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Status bio update failed:", error);
       new Notice("Failed to update status.lol bio");
     }

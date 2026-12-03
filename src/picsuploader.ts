@@ -1,5 +1,6 @@
 // picsuploader.ts
 
+import { errorMessage } from "./errors";
 import { App, Notice, TFile, MarkdownView, requestUrl, Editor, moment as obsidianMoment } from "obsidian";
 
 export interface ImageContext {
@@ -246,7 +247,7 @@ export class PicsUploader {
             ? `${this.settings.defaultPicsTags}, ${tags}`
             : tags || this.settings.defaultPicsTags || "";
 
-        const body: any = {
+        const body: Record<string, unknown> = {
           description,
           alt_text: finalAltText,
           tags: combinedTags,
@@ -280,7 +281,7 @@ export class PicsUploader {
 
         // Read it back for the EXIF date, final tags and Mastodon link.
         const pic = (this.settings.createPicNotes || this.settings.maintainPicsLog)
-          ? ((await this.fetchMetadata(picId, true)) as SomePic | null)
+          ? await this.fetchMetadata(picId, true)
           : null;
 
         let picNote: TFile | null = null;
@@ -302,9 +303,9 @@ export class PicsUploader {
         });
 
         return uploadedUrl;
-      } catch (err: any) {
+      } catch (err) {
         console.error("❌ Upload failed:", err);
-        new Notice(`Upload failed: ${err.message}`);
+        new Notice(`Upload failed: ${errorMessage(err)}`);
         throw err;
       }
     }
@@ -470,7 +471,7 @@ export class PicsUploader {
     hidden: boolean,
     altText: string
   ): Promise<void> {
-    const body: any = {
+    const body: Record<string, unknown> = {
       description,
       alt_text: altText,
       tags: tags || "",
@@ -551,7 +552,7 @@ export class PicsUploader {
   }
 
   // === Fetch current metadata for a pic (for editing UI) ===
-  public async fetchMetadata(picId: string, quiet = false): Promise<Record<string, any> | null> {
+  public async fetchMetadata(picId: string, quiet = false): Promise<SomePic | null> {
     try {
       const resp = await requestUrl({
         url: `https://api.omg.lol/address/${this.settings.username}/pics/${picId}`,
@@ -589,7 +590,7 @@ export class PicsUploader {
       return {
         ...data,
         url: finalUrl,
-      };
+      } as SomePic;
     } catch (err) {
       console.error("Error fetching metadata:", err);
       return null;
@@ -621,7 +622,7 @@ export class PicsUploader {
     if (!picId) return;
     const pic = await this.fetchMetadata(picId);
     if (!pic) return;
-    await this.picNotes.refreshNote(file, pic as SomePic);
+    await this.picNotes.refreshNote(file, pic);
     new Notice("Picture note reloaded from some.pics ✅");
   }
 
@@ -630,7 +631,7 @@ export class PicsUploader {
     const note = this.picNotes.findNote(picId);
     if (!note) return;
     const pic = await this.fetchMetadata(picId, true);
-    if (pic) await this.picNotes.refreshNote(note, pic as SomePic);
+    if (pic) await this.picNotes.refreshNote(note, pic);
   }
 
   // === Open the edit modal for an existing some.pics image ===

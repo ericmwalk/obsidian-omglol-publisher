@@ -3,6 +3,18 @@
 import { App, Modal, Setting, TFile, Notice } from "obsidian";
 import { PicsUploader } from "./picsuploader";
 
+/** What the modal can be opened with: a pic being edited (as some.pics returns it), or prefill for a new upload. */
+export interface PicModalData {
+  remoteUrl?: string;
+  localFile?: File;
+  description?: string;
+  alt_text?: string;
+  tags?: string | string[];
+  hide_from_public?: boolean;
+  mastodon?: { state?: string } | null;
+  url?: string;
+}
+
 export class PicUploadModal extends Modal {
   uploader: PicsUploader;
   file: TFile | null;
@@ -25,7 +37,7 @@ export class PicUploadModal extends Modal {
     uploader: PicsUploader,
     file: TFile | null,
     picId?: string,
-    existingData?: any
+    existingData?: PicModalData
   ) {
     super(app);
     this.modalEl.addClass("omg-modal");

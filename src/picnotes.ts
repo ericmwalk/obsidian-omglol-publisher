@@ -39,6 +39,7 @@ export interface SomePic {
   created?: number; // unix seconds
   exif?: Record<string, string>;
   mastodon?: { state?: string; url?: string };
+  hide_from_public?: boolean;
 }
 
 export interface NewPicNote {
@@ -201,7 +202,7 @@ export class PicNotes {
 // ===== Note text helpers (no Obsidian calls) =====
 
 function imageLine(pic: SomePic): string {
-  const alt = (pic.alt_text ?? "").replace(/[\[\]\n]/g, " ").trim();
+  const alt = (pic.alt_text ?? "").replace(/[[\]\n]/g, " ").trim();
   return `![${alt}](${pic.url})`;
 }
 
@@ -237,9 +238,9 @@ function refreshBody(body: string, pic: SomePic): string {
 
 /** Updates flat tags and the Mastodon link, keeping nested tags and every other field as written. */
 function refreshFrontmatter(yaml: string, pic: SomePic, mastodonUrl: string): string {
-  let data: Record<string, unknown> = {};
+  let data: Record<string, unknown>;
   try {
-    data = parseYaml(yaml) ?? {};
+    data = (parseYaml(yaml) as Record<string, unknown> | null) ?? {};
   } catch {
     return yaml;
   }

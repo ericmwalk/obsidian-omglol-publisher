@@ -1,3 +1,5 @@
+import { textValue } from "./values";
+import { errorMessage } from "./errors";
 import {
   App,
   Notice,
@@ -13,7 +15,7 @@ function formatDateToISO(date: Date): string {
 }
 
 function stripFrontmatter(content: string): {
-  frontmatter: Record<string, any>;
+  frontmatter: Record<string, unknown>;
   body: string;
 } {
   const fmRegex = /^---\n([\s\S]*?)\n---\n?/;
@@ -64,7 +66,7 @@ export class PasteBinPublisher {
     const fm = await this.getFrontmatter(file);
 
     if (fm?.paste_id) {
-      await this.publishPaste(file, fm.listed ?? false, fm.paste_id);
+      await this.publishPaste(file, fm.listed === true, textValue(fm.paste_id));
     } else {
       return new Promise<void>((resolve) => {
         new PasteModal(this.app, file.basename, async ({ title, listed }) => {
@@ -99,7 +101,7 @@ export class PasteBinPublisher {
     const prevListed = frontmatter.listed ?? false;
     const listedChanged = !!(prevId && prevListed !== listed);
 
-    const payload: any = {
+    const payload: Record<string, unknown> = {
       title: normalizedTitle,
       content,
     };
@@ -145,11 +147,11 @@ export class PasteBinPublisher {
           ? "Paste published (listed)"
           : "Paste published (unlisted)"
       );
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error publishing/updating paste:", err);
       new Notice(
         "Failed to publish or update paste: " +
-          (err.message || "Unknown error")
+          errorMessage(err)
       );
     }
   }
@@ -159,7 +161,7 @@ export class PasteBinPublisher {
   async deletePaste(file: TFile) {
     const raw = await this.app.vault.read(file);
     const { frontmatter, body } = stripFrontmatter(raw);
-    const pasteId = frontmatter.paste_id;
+    const pasteId = textValue(frontmatter.paste_id);
 
     if (!pasteId) {
       new Notice("No paste_id found in frontmatter to delete");
@@ -185,15 +187,15 @@ export class PasteBinPublisher {
       await this.app.vault.modify(file, newContent);
 
       new Notice("Paste deleted from omg.lol and metadata cleared");
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error deleting paste:", err);
-      new Notice("Failed to delete paste: " + (err.message || "Unknown error"));
+      new Notice("Failed to delete paste: " + errorMessage(err));
     }
   }
 
 // ======= Frontmatter helpers ======= 
 
-  async getFrontmatter(file: TFile): Promise<Record<string, any>> {
+  async getFrontmatter(file: TFile): Promise<Record<string, unknown>> {
     const content = await this.app.vault.read(file);
     const match = /^---\n([\s\S]*?)\n---/m.exec(content);
     if (!match) return {};
@@ -205,14 +207,14 @@ export class PasteBinPublisher {
     }
   }
 
-  private async setFrontmatter(file: TFile, updates: Record<string, any>) {
+  private async setFrontmatter(file: TFile, updates: Record<string, unknown>) {
     const raw = await this.app.vault.read(file);
 
     const fmRegex = /^---\n([\s\S]*?)\n---\n?/;
     const match = raw.match(fmRegex);
 
     let body = raw;
-    let existing: Record<string, any> = {};
+    let existing: Record<string, unknown> = {};
     if (match) {
       try {
         existing = parseYaml(match[1]) || {};

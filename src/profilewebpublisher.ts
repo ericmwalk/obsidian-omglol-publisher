@@ -178,7 +178,7 @@ private async confirmPublish(): Promise<boolean> {
 
 
       new Notice("Profile web page published successfully");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Profile web publish failed:", error);
       new Notice("Failed to publish profile web page");
     }
