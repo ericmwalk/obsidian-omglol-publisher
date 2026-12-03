@@ -43,13 +43,13 @@ export class WeblogTemplatePublisher {
   private addCommands() {
     this.plugin.addCommand({
       id: "publish-weblog-template",
-      name: "Publish Weblog Template",
+      name: "Publish weblog template",
       callback: () => this.publishActiveTemplate(),
     });
 
     this.plugin.addCommand({
       id: "delete-weblog-template",
-      name: "Delete Weblog Template",
+      name: "Delete weblog template",
       callback: () => this.deleteActiveTemplate(),
     });
   }
@@ -83,7 +83,7 @@ export class WeblogTemplatePublisher {
       return;
     }
 
-    const isMainTemplate = entry === "Template";
+    const isMainTemplate = String(entry ?? "").toLowerCase() === "template";
 
     if (!entry && title?.trim().toLowerCase() === "template") {
       new Notice(
@@ -197,8 +197,8 @@ export class WeblogTemplatePublisher {
         return;
       }
 
-      if (entry === "Template") {
-        new Notice("The Main Template cannot be deleted.");
+      if (String(entry).toLowerCase() === "template") {
+        new Notice("The main template cannot be deleted.");
         return;
       }
 
@@ -237,7 +237,8 @@ export class WeblogTemplatePublisher {
     // ===== Helpers =====
 
   private extractHtmlBlock(content: string): string | null {
-    const match = content.match(/```(?:html)?\s*([\s\S]*?)```/i);
+    // Fences must start a line, so a ```html``` mentioned in the note's text doesn't count.
+    const match = content.match(/^```(?:html)?[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/im);
     return match ? match[1].trim() : null;
   }
 
@@ -279,9 +280,10 @@ export class WeblogTemplatePublisher {
   private async confirmTemplateAction(message: string, confirmLabel = "Delete"): Promise<boolean> {
     return new Promise((resolve) => {
       const modal = new Modal(this.app);
+      modal.modalEl.addClass("omg-modal");
       modal.modalEl.addClass("omg-confirm-modal");
 
-      modal.titleEl.setText("Confirm Template Action");
+      modal.titleEl.setText("Confirm template action");
 
       modal.contentEl.createEl("p", { text: message });
       modal.contentEl.createEl("p", {

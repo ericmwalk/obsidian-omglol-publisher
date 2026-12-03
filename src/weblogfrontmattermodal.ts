@@ -18,6 +18,7 @@ export class WeblogFrontmatterModal extends Modal {
     existing?: Partial<WeblogFrontmatterValues & { type?: string }>
   ) {
     super(app);
+    this.modalEl.addClass("omg-modal");
 
     this.values = {
       title: existing?.title ?? "",
@@ -33,7 +34,7 @@ export class WeblogFrontmatterModal extends Modal {
   onOpen() {
     const { contentEl } = this;
 
-    contentEl.createEl("h2", { text: "Weblog Post Metadata" });
+    this.setTitle("Weblog post metadata");
 
     // Title
     new Setting(contentEl)

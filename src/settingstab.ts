@@ -1,5 +1,7 @@
 import { App, PluginSettingTab, Setting, setIcon, FuzzySuggestModal, TFolder, Notice } from "obsidian";
 import OmglolPublish from "./main";
+import { MastodonPoster } from "./mastodonposter";
+import { MastodonVisibility, PicNotesOrganize } from "./types";
 
 
 export class SettingsTab extends PluginSettingTab {
@@ -11,11 +13,9 @@ export class SettingsTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    new Setting(containerEl).setName("omg.lol Plugin").setHeading();
-
     // === Shared OMG Settings ===
     new Setting(containerEl)
-      .setName("OMG.lol Username")
+      .setName("Username")
       .setDesc("Your omg.lol username")
       .addText(text =>
         text
@@ -40,7 +40,6 @@ export class SettingsTab extends PluginSettingTab {
           });
 
         // Start masked
-        // @ts-ignore
         text.inputEl.type = "password";
 
         // Eye toggle
@@ -50,7 +49,6 @@ export class SettingsTab extends PluginSettingTab {
         let visible = false;
         eyeIcon.onclick = () => {
           visible = !visible;
-          // @ts-ignore
           text.inputEl.type = visible ? "text" : "password";
           setIcon(eyeIcon, visible ? "eye-off" : "eye");
         };
@@ -60,10 +58,10 @@ export class SettingsTab extends PluginSettingTab {
         return text;
       });
 
-    new Setting(containerEl).setName("omg.lol Modules Enabled").setHeading();
+    new Setting(containerEl).setName("Modules").setHeading();
     // === Status.lol ===
     new Setting(containerEl)
-      .setName("Status.lol")
+      .setName("status.lol")
       .setDesc("Enable posting to status.lol")
       .addToggle(toggle =>
         toggle.setValue(this.plugin.settings.enableStatusPoster ?? true)
@@ -75,7 +73,7 @@ export class SettingsTab extends PluginSettingTab {
       );
     // === Weblog.lol ===
     new Setting(containerEl)
-      .setName("Weblog.lol")
+      .setName("weblog.lol")
       .setDesc("Enable publishing to weblog.lol")
       .addToggle(toggle =>
         toggle.setValue(this.plugin.settings.enableWeblog ?? true)
@@ -110,6 +108,19 @@ export class SettingsTab extends PluginSettingTab {
               this.display();
             })
         );
+      // === Wordwrap ===
+      new Setting(containerEl)
+        .setName("Wordwrap")
+        .setDesc("Enable posting notes to wordwrap.lol. Reload the plugin after turning it on or off.")
+        .addToggle((toggle) =>
+          toggle
+            .setValue(this.plugin.settings.enableWordwrap ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.enableWordwrap = value;
+              await this.plugin.saveSettings();
+              this.display();
+            })
+        );
 
     // === paste.lol Settings ===
     if (this.plugin.settings.enablePastebin) {
@@ -131,7 +142,7 @@ export class SettingsTab extends PluginSettingTab {
 
     // === Status.lol Settings ===
     if (this.plugin.settings.enableStatusPoster) {
-      new Setting(containerEl).setName("Status").setHeading();
+      new Setting(containerEl).setName("status.lol").setHeading();
 
       new Setting(containerEl)
         .setName("Default emoji")
@@ -147,7 +158,7 @@ export class SettingsTab extends PluginSettingTab {
 
       new Setting(containerEl)
         .setName("Skip Mastodon post")
-        .setDesc("Prevent cross-posting to Mastodon")
+        .setDesc("Default for the status window: when on, \"Share to Mastodon\" starts unchecked")
         .addToggle(toggle =>
           toggle.setValue(this.plugin.settings.skip_mastodon_post)
             .onChange(async (value) => {
@@ -157,8 +168,71 @@ export class SettingsTab extends PluginSettingTab {
         );
 
       new Setting(containerEl)
-        .setName("Save to note")
-        .setDesc("Save status to a log note")
+        .setName("Create a note for each status")
+        .setDesc("Saves each status as its own note with its date, the Status tag and its status.lol link. With \"Also post to weblog\", that note is the weblog post.")
+        .addToggle(toggle =>
+          toggle.setValue(this.plugin.settings.createStatusNotes ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.createStatusNotes = value;
+              await this.plugin.saveSettings();
+              this.display();
+            })
+        );
+
+      if (this.plugin.settings.createStatusNotes) {
+        new Setting(containerEl)
+          .setName("Base folder path")
+          .setDesc("Status notes are placed under this folder (e.g. runs.lol/status.lol). Weblog posts tagged Status are kept here too, and still show with everything else on the weblog.")
+          .addText(text => {
+            text
+              .setPlaceholder("runs.lol/status.lol")
+              .setValue(this.plugin.settings.statusFolder ?? "")
+              .onChange(async (value) => {
+                this.plugin.settings.statusFolder = value.trim();
+                await this.plugin.saveSettings();
+              });
+
+            const browseBtn = text.inputEl.parentElement?.createEl("button", {
+              text: "📁",
+              cls: "clickable-icon",
+            });
+            browseBtn?.addEventListener("click", () => {
+              new FolderSuggest(this.app, text.inputEl, "").open();
+            });
+
+            return text;
+          });
+
+        new Setting(containerEl)
+          .setName("Organize by")
+          .setDesc("Subfolders by the status's date")
+          .addDropdown(dropdown =>
+            dropdown
+              .addOptions({ none: "None", year: "Year", month: "Year/Month" })
+              .setValue(this.plugin.settings.statusFolderLayout ?? "month")
+              .onChange(async (value) => {
+                this.plugin.settings.statusFolderLayout = value as "none" | "year" | "month";
+                await this.plugin.saveSettings();
+              })
+          );
+      }
+
+      if (this.plugin.settings.enableWeblog) {
+        new Setting(containerEl)
+          .setName("Also post to weblog")
+          .setDesc("Default for the status window. The status also becomes a weblog post tagged Status, and Mastodon gets the weblog post instead of the status.lol one. Without \"Create a note for each status\", the post's note goes with your other weblog posts.")
+          .addToggle(toggle =>
+            toggle.setValue(this.plugin.settings.statusToWeblog ?? false)
+              .onChange(async (value) => {
+                this.plugin.settings.statusToWeblog = value;
+                await this.plugin.saveSettings();
+              })
+          );
+      }
+
+      new Setting(containerEl)
+        .setName("Keep a status log")
+        .setDesc("Adds a line for each status to a log note")
         .addToggle(toggle =>
           toggle.setValue(this.plugin.settings.saveToNote ?? true)
             .onChange(async (value) => {
@@ -196,8 +270,8 @@ export class SettingsTab extends PluginSettingTab {
 
 
       new Setting(containerEl)
-        .setName("Also log to Daily Note")
-        .setDesc("Append status to today's Daily Note as well")
+        .setName("Also log to daily note")
+        .setDesc("Append status to today's daily note as well")
         .addToggle(toggle =>
           toggle.setValue(this.plugin.settings.alsoLogToDaily ?? false)
             .onChange(async (value) => {
@@ -209,7 +283,7 @@ export class SettingsTab extends PluginSettingTab {
 
     // === Weblog.lol Settings===
     if (this.plugin.settings.enableWeblog) {
-      new Setting(containerEl).setName("Weblog").setHeading();
+      new Setting(containerEl).setName("weblog.lol").setHeading();
 
       new Setting(containerEl)
         .setName("Enable automatic renaming")
@@ -227,7 +301,7 @@ export class SettingsTab extends PluginSettingTab {
 
       if (this.plugin.settings.enableRenaming) {
         new Setting(containerEl)
-          .setName("Rename Pages")
+          .setName("Rename pages")
           .setDesc("If frontmatter has `type: page`, rename those too")
           .addToggle(toggle =>
             toggle
@@ -238,6 +312,18 @@ export class SettingsTab extends PluginSettingTab {
               })
           );
       }
+
+      new Setting(containerEl)
+        .setName("Keep nested tags private")
+        .setDesc("Don't publish tags with a / in them, like Dogs/Lainey. They stay as tags in Obsidian.")
+        .addToggle(toggle =>
+          toggle
+            .setValue(this.plugin.settings.skipNestedTags ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.skipNestedTags = value;
+              await this.plugin.saveSettings();
+            })
+        );
 
       new Setting(containerEl)
         .setName("Slug word count")
@@ -387,6 +473,146 @@ export class SettingsTab extends PluginSettingTab {
 
           return text;
         });
+
+      // === Mastodon ===
+      new Setting(containerEl)
+        .setName("Mastodon")
+        .setDesc("Enables Mastodon support when publishing to the weblog")
+        .addToggle((toggle) =>
+          toggle
+            .setValue(this.plugin.settings.enableMastodon ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.enableMastodon = value;
+              // Start from today, so editing older posts never asks to toot them.
+              if (value && !this.plugin.settings.mastodonSince) {
+                this.plugin.settings.mastodonSince = new Date().toLocaleDateString("sv-SE");
+              }
+              await this.plugin.saveSettings();
+              this.display();
+            })
+        );
+    }
+
+    // === Mastodon Settings (part of Weblog) ===
+    if (this.plugin.settings.enableWeblog && this.plugin.settings.enableMastodon) {
+
+      new Setting(containerEl)
+        .setName("Instance")
+        .setDesc("Your Mastodon server, e.g. social.lol")
+        .addText(text =>
+          text
+            .setPlaceholder("social.lol")
+            .setValue(this.plugin.settings.mastodonInstance || "")
+            .onChange(async (value) => {
+              this.plugin.settings.mastodonInstance = value.trim();
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(containerEl)
+        .setName("Access token")
+        .setDesc("In Mastodon go to Preferences → Development → New application, give it the profile, write:statuses and write:media scopes, then copy \"Your access token\" here.")
+        .addText(text => {
+          text
+            .setPlaceholder("token")
+            .setValue(this.plugin.settings.mastodonToken || "")
+            .onChange(async (value) => {
+              this.plugin.settings.mastodonToken = value.trim();
+              await this.plugin.saveSettings();
+            });
+          text.inputEl.type = "password";
+
+          const eyeIcon = containerEl.createDiv({ cls: "clickable-icon omg-eye-icon" });
+          setIcon(eyeIcon, "eye");
+          let visible = false;
+          eyeIcon.onclick = () => {
+            visible = !visible;
+            text.inputEl.type = visible ? "text" : "password";
+            setIcon(eyeIcon, visible ? "eye-off" : "eye");
+          };
+          text.inputEl.parentElement?.appendChild(eyeIcon);
+          return text;
+        })
+        .addButton(button =>
+          button
+            .setButtonText("Check")
+            .onClick(async () => {
+              const poster = new MastodonPoster(this.plugin.settings);
+              if (!poster.isConfigured) {
+                new Notice("Fill in the instance and access token first.");
+                return;
+              }
+              button.setDisabled(true);
+              try {
+                new Notice(`✅ Connected as ${await poster.verify()}`);
+              } catch (error) {
+                new Notice(`❌ ${error instanceof Error ? error.message : error}`);
+              } finally {
+                button.setDisabled(false);
+              }
+            })
+        );
+
+      new Setting(containerEl)
+        .setName("Default visibility")
+        .setDesc("You can change it for each post in the preview")
+        .addDropdown(dropdown =>
+          dropdown
+            .addOptions({ public: "Public", unlisted: "Unlisted", private: "Followers only" })
+            .setValue(this.plugin.settings.mastodonVisibility ?? "public")
+            .onChange(async (value) => {
+              this.plugin.settings.mastodonVisibility = value as MastodonVisibility;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      const tokens = "Tokens: {{title}}, {{link}}, {{content}}, {{summary}} (first paragraph), {{tags}}, {{hashtags}}.";
+
+      new Setting(containerEl)
+        .setName("Template for posts with a title")
+        .setDesc(tokens)
+        .addTextArea(text => {
+          text
+            .setPlaceholder("{{title}} - {{link}}")
+            .setValue(this.plugin.settings.mastodonTitledTemplate || "")
+            .onChange(async (value) => {
+              this.plugin.settings.mastodonTitledTemplate = value;
+              await this.plugin.saveSettings();
+            });
+          text.inputEl.rows = 3;
+          return text;
+        });
+
+      new Setting(containerEl)
+        .setName("Template for posts without a title")
+        .setDesc(`Short posts. Images are attached rather than linked. ${tokens}`)
+        .addTextArea(text => {
+          text
+            .setPlaceholder("{{content}}\n\n{{link}}")
+            .setValue(this.plugin.settings.mastodonUntitledTemplate || "")
+            .onChange(async (value) => {
+              this.plugin.settings.mastodonUntitledTemplate = value;
+              await this.plugin.saveSettings();
+            });
+          text.inputEl.rows = 3;
+          return text;
+        });
+
+      new Setting(containerEl)
+        .setName("Only offer for posts dated on or after")
+        .setDesc("YYYY-MM-DD. Older posts are never offered when you publish them, but the \"Post this weblog post to Mastodon\" command still works on them.")
+        .addText(text =>
+          text
+            .setPlaceholder("2026-10-26")
+            .setValue(this.plugin.settings.mastodonSince || "")
+            .onChange(async (value) => {
+              const day = value.trim();
+              if (day === "" || /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+                this.plugin.settings.mastodonSince = day;
+                await this.plugin.saveSettings();
+              }
+            })
+        );
     }
 
     // === some.pics Settings===
@@ -407,45 +633,83 @@ export class SettingsTab extends PluginSettingTab {
         );
 
       new Setting(containerEl)
-        .setName("ChatGPT API key (for alt text)")
-        .setDesc("Optional: provide an API key to auto-generate alt text for images")
-        .addText(text => {
+        .setName("Link base URL")
+        .setDesc("Your own domain for picture links, e.g. https://pics.runs.lol. Leave blank to use username.some.pics.")
+        .addText(text =>
           text
-            .setPlaceholder("sk-...")
-            .setValue(this.plugin.settings.chatgptApiKey || "")
+            .setPlaceholder("https://username.some.pics")
+            .setValue(this.plugin.settings.picsBaseUrl || "")
             .onChange(async (value) => {
-              this.plugin.settings.chatgptApiKey = value.trim();
+              this.plugin.settings.picsBaseUrl = value.trim().replace(/\/+$/, "");
               await this.plugin.saveSettings();
-            });
-
-          // Start masked
-          // @ts-ignore
-          text.inputEl.type = "password";
-
-          // Eye toggle
-          const eyeIcon = containerEl.createEl("div", { cls: "clickable-icon" });
-          setIcon(eyeIcon, "eye");
-          eyeIcon.style.cursor = "pointer";
-          eyeIcon.style.marginLeft = "8px";
-          eyeIcon.style.display = "flex";
-          eyeIcon.style.alignItems = "center";
-
-          let visible = false;
-          eyeIcon.onclick = () => {
-            visible = !visible;
-            // @ts-ignore
-            text.inputEl.type = visible ? "text" : "password";
-            setIcon(eyeIcon, visible ? "eye-off" : "eye");
-          };
-
-          text.inputEl.parentElement?.appendChild(eyeIcon);
-
-          return text;
-        });
+            })
+        );
 
       new Setting(containerEl)
-        .setName("Maintain upload log")
-        .setDesc("Save a record of each uploaded picture in a log note")
+        .setName("Delete after upload")
+        .setDesc("Remove original image file from vault after uploading")
+        .addToggle(toggle =>
+          toggle.setValue(this.plugin.settings.deleteAfterUpload ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.deleteAfterUpload = value;
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(containerEl)
+        .setName("Create a note for each picture")
+        .setDesc("Saves a note with the picture, its description, the original file name, and the note it was uploaded from. In a picture note, the upload button edits the picture instead.")
+        .addToggle(toggle =>
+          toggle.setValue(this.plugin.settings.createPicNotes ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.createPicNotes = value;
+              await this.plugin.saveSettings();
+              this.display();
+            })
+        );
+
+      if (this.plugin.settings.createPicNotes) {
+        new Setting(containerEl)
+          .setName("Base folder path")
+          .setDesc("Picture notes are placed under this folder (e.g. runs.lol/some.pics)")
+          .addText(text => {
+            text
+              .setPlaceholder("runs.lol/some.pics")
+              .setValue(this.plugin.settings.picNotesPath ?? "")
+              .onChange(async (value) => {
+                this.plugin.settings.picNotesPath = value.trim();
+                await this.plugin.saveSettings();
+              });
+
+            const browseBtn = text.inputEl.parentElement?.createEl("button", {
+              text: "📁",
+              cls: "clickable-icon",
+            });
+
+            browseBtn?.addEventListener("click", () => {
+              new FolderSuggest(this.app, text.inputEl, "").open();
+            });
+
+            return text;
+          });
+
+        new Setting(containerEl)
+          .setName("Organize by")
+          .setDesc("Subfolders by upload date")
+          .addDropdown(dropdown =>
+            dropdown
+              .addOptions({ none: "None", year: "Year", month: "Year/Month" })
+              .setValue(this.plugin.settings.picNotesOrganize ?? "year")
+              .onChange(async (value) => {
+                this.plugin.settings.picNotesOrganize = value as PicNotesOrganize;
+                await this.plugin.saveSettings();
+              })
+          );
+      }
+
+      new Setting(containerEl)
+        .setName("Keep an upload log")
+        .setDesc("Adds a row for each upload to a log table")
         .addToggle(toggle =>
           toggle.setValue(this.plugin.settings.maintainPicsLog ?? false)
             .onChange(async (value) => {
@@ -454,19 +718,20 @@ export class SettingsTab extends PluginSettingTab {
               this.display();
             })
         );
-      new Setting(containerEl)
-        .setName("Monthly log rotation")
-        .setDesc("Split some.pics logs into monthly files with an index")
-        .addToggle(toggle =>
-          toggle
-            .setValue(this.plugin.settings.monthlyPicsLogs)
-            .onChange(async (value) => {
-              this.plugin.settings.monthlyPicsLogs = value;
-              await this.plugin.saveSettings();
-            })
-        );
 
       if (this.plugin.settings.maintainPicsLog) {
+        new Setting(containerEl)
+          .setName("Monthly log files")
+          .setDesc("Split the log into monthly files with an index")
+          .addToggle(toggle =>
+            toggle
+              .setValue(this.plugin.settings.monthlyPicsLogs)
+              .onChange(async (value) => {
+                this.plugin.settings.monthlyPicsLogs = value;
+                await this.plugin.saveSettings();
+              })
+          );
+
         new Setting(containerEl)
           .setName("Log note path")
           .setDesc("Full path to the log file (.md) folders will be created automatically")
@@ -491,14 +756,45 @@ export class SettingsTab extends PluginSettingTab {
             return text;
           });
       }
+    }
+
+    // === Wordwrap Settings ===
+    if (this.plugin.settings.enableWordwrap) {
+      new Setting(containerEl).setName("Wordwrap").setHeading();
 
       new Setting(containerEl)
-        .setName("Delete after upload")
-        .setDesc("Remove original image file from vault after uploading")
-        .addToggle(toggle =>
-          toggle.setValue(this.plugin.settings.deleteAfterUpload ?? false)
+        .setName("Wordwrap API key")
+        .setDesc("Optional. A key made in Wordwrap's settings only works for Wordwrap. Leave blank to use your omg.lol API key.")
+        .addText((text) => {
+          text.inputEl.type = "password";
+          text
+            .setValue(this.plugin.settings.wordwrapToken || "")
             .onChange(async (value) => {
-              this.plugin.settings.deleteAfterUpload = value;
+              this.plugin.settings.wordwrapToken = value.trim();
+              await this.plugin.saveSettings();
+            });
+        });
+
+      new Setting(containerEl)
+        .setName("Default font")
+        .setDesc("One of your Wordwrap fonts. Leave blank for Wordwrap's default.")
+        .addText((text) =>
+          text
+            .setValue(this.plugin.settings.wordwrapFont || "")
+            .onChange(async (value) => {
+              this.plugin.settings.wordwrapFont = value.trim();
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(containerEl)
+        .setName("Share to Mastodon by default")
+        .setDesc("Wordwrap posts it to Mastodon itself, if Mastodon is connected in Wordwrap's settings.")
+        .addToggle((toggle) =>
+          toggle
+            .setValue(this.plugin.settings.wordwrapMastodon ?? false)
+            .onChange(async (value) => {
+              this.plugin.settings.wordwrapMastodon = value;
               await this.plugin.saveSettings();
             })
         );

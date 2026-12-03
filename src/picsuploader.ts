@@ -16,16 +16,24 @@ import { CombinedSettings } from "./types";
 import OmglolPublish from "./main";
 import exifr from "exifr"; // for EXIF log
 import { PicUploadModal } from "./picsuploadmodal";
+import { PicNotes, SomePic } from "./picnotes";
 
 export class PicsUploader {
   app: App;
   settings: CombinedSettings;
   plugin: OmglolPublish;
+  picNotes: PicNotes;
 
   constructor(app: App, settings: CombinedSettings, plugin: OmglolPublish) {
     this.app = app;
     this.settings = settings;
     this.plugin = plugin;
+    this.picNotes = new PicNotes(app, settings);
+  }
+
+  /** The picture id when the active note is a picture note (has `somepics:`). */
+  public picIdForActiveNote(): string | null {
+    return this.picNotes.idForNote(this.app.workspace.getActiveFile());
   }
 
   // === Upload just the embed (local or remote) on the current line ===
@@ -57,7 +65,7 @@ export class PicsUploader {
       new Notice("Uploading remote image to some.pics...");
       try {
         const uploadedUrl = await this.uploadFile(remoteUrl);
-        const altText = await this.generateAltText(uploadedUrl, remoteUrl.split("/").pop() || "image");
+        const altText = remoteUrl.split("/").pop() || "image";
         const replacement = `![${altText}](${uploadedUrl})`;
         editor.setLine(cursor.line, line.replace(remoteMatch[0], replacement));
         new Notice("✅ Uploaded remote image to some.pics!");
@@ -104,7 +112,7 @@ export class PicsUploader {
 
       try {
         const uploadedUrl = await this.uploadFile(file);
-        const altText = await this.generateAltText(uploadedUrl, file.basename);
+        const altText = file.basename;
 
         replacements.push({
           embed: fullMatch,
@@ -142,7 +150,7 @@ export class PicsUploader {
       new Notice(`Uploading ${filename}...`);
 
       const uploadedUrl = await this.uploadFile(file);
-      const altText = await this.generateAltText(uploadedUrl, file.basename);
+      const altText = file.basename;
 
       const updated = editor.getValue().replace(embed, `![${altText}](${uploadedUrl})`);
       editor.setValue(updated);
@@ -160,7 +168,7 @@ export class PicsUploader {
 
   // === Core upload logic ===
     public async uploadFile(
-      fileOrUrl: TFile | string,
+      fileOrUrl: TFile | File | string,
       description: string = "",
       hidden?: boolean,
       altText?: string,
@@ -171,79 +179,65 @@ export class PicsUploader {
         let uploadedUrl = "";
         let picId = "";
         let filename = "";
+        let originalFilename = "";
+        let arrayBuffer: ArrayBuffer;
+        // The note being written when the picture was uploaded, e.g. a blog post.
+        // A photo picked from the device isn't part of any note.
+        const activeNote = fileOrUrl instanceof File ? null : this.app.workspace.getActiveViewOfType(MarkdownView)?.file ?? null;
+        const sourceNote = activeNote && !this.picNotes.idForNote(activeNote) ? activeNote : null;
 
         // === CASE 1: Remote URL upload (e.g. Bunny CDN image) ===
         if (typeof fileOrUrl === "string" && fileOrUrl.startsWith("http")) {
           filename = fileOrUrl.split("/").pop() || "remote-image.jpg";
-
-          // Step 1: Download the remote image
+          originalFilename = decodeURIComponent(filename.split("?")[0]);
           const remoteResp = await requestUrl({ url: fileOrUrl, method: "GET" });
-          const arrayBuffer = remoteResp.arrayBuffer;
-          if (!arrayBuffer) throw new Error("Failed to download remote image.");
-
-          // Step 2: Convert to Base64
-          const base64 = this.arrayBufferToBase64(arrayBuffer);
-
-          // Step 3: Upload to some.pics via the normal endpoint
-          const postResp = await requestUrl({
-            url: `https://api.omg.lol/address/${this.settings.username}/pics/upload`,
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${this.settings.token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              pic: base64,
-              tags: this.settings.defaultPicsTags || "",
-            }),
-          });
-
-          if (postResp.status !== 200) {
-            console.error("Upload failed response:", postResp);
-            throw new Error(`Upload failed, status ${postResp.status}`);
-          }
-
-          picId = postResp.json?.response?.id;
-          uploadedUrl = postResp.json?.response?.url;
-          if (!picId || !uploadedUrl) throw new Error("No ID/URL returned from API");
+          if (!remoteResp.arrayBuffer) throw new Error("Failed to download remote image.");
+          arrayBuffer = remoteResp.arrayBuffer;
         }
 
-        // === CASE 2: Local file upload (existing behavior) ===
+        // === CASE 2: Image in the vault ===
         else if (fileOrUrl instanceof TFile) {
-          const file = fileOrUrl;
-          filename = file.basename;
-          const arrayBuffer = await this.app.vault.readBinary(file);
-          const base64 = this.arrayBufferToBase64(arrayBuffer);
+          filename = fileOrUrl.basename;
+          originalFilename = fileOrUrl.name;
+          arrayBuffer = await this.app.vault.readBinary(fileOrUrl);
+        }
 
-          const postResp = await requestUrl({
-            url: `https://api.omg.lol/address/${this.settings.username}/pics/upload`,
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${this.settings.token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              pic: base64,
-              tags: this.settings.defaultPicsTags || "",
-            }),
-          });
-
-          if (postResp.status !== 200) {
-            console.error("Upload failed response:", postResp);
-            throw new Error(`Upload failed, status ${postResp.status}`);
-          }
-
-          picId = postResp.json?.response?.id;
-          uploadedUrl = postResp.json?.response?.url;
-          if (!picId || !uploadedUrl) throw new Error("No ID/URL returned from API");
+        // === CASE 3: Photo picked from the device (not in the vault) ===
+        else if (fileOrUrl instanceof File) {
+          filename = fileOrUrl.name.replace(/\.[^.]+$/, "");
+          originalFilename = fileOrUrl.name;
+          arrayBuffer = await fileOrUrl.arrayBuffer();
         } else {
           throw new Error("Invalid input type for uploadFile");
         }
 
-        // === Step 2: Add metadata (same for both cases) ===
+        // === Step 1: Upload to some.pics ===
+        const postResp = await requestUrl({
+          url: `https://api.omg.lol/address/${this.settings.username}/pics/upload`,
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${this.settings.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            pic: this.arrayBufferToBase64(arrayBuffer),
+            tags: this.settings.defaultPicsTags || "",
+          }),
+        });
+
+        if (postResp.status !== 200) {
+          console.error("Upload failed response:", postResp);
+          throw new Error(`Upload failed, status ${postResp.status}`);
+        }
+
+        picId = postResp.json?.response?.id;
+        uploadedUrl = postResp.json?.response?.url;
+        if (!picId || !uploadedUrl) throw new Error("No ID/URL returned from API");
+
+        // === Step 2: Add metadata ===
         let finalAltText = altText;
         if (!finalAltText) {
-          finalAltText = await this.generateAltText(uploadedUrl, filename);
+          finalAltText = filename;
         }
 
         // Combine modal-entered tags with defaults if both exist
@@ -284,12 +278,28 @@ export class PicsUploader {
           await this.postToMastodon(picId);
         }
 
-        // === Log all uploads (local or remote) ===
-        if (fileOrUrl instanceof TFile) {
-          await this.logUpload(filename, uploadedUrl, fileOrUrl);
-        } else {
-          await this.logUpload(filename, uploadedUrl);
+        // Read it back for the EXIF date, final tags and Mastodon link.
+        const pic = (this.settings.createPicNotes || this.settings.maintainPicsLog)
+          ? ((await this.fetchMetadata(picId, true)) as SomePic | null)
+          : null;
+
+        let picNote: TFile | null = null;
+        if (this.settings.createPicNotes && pic) {
+          try {
+            picNote = await this.picNotes.createNote(pic, { originalFilename, sourceNote });
+          } catch (err) {
+            console.error("Failed to create the picture note:", err);
+            new Notice("Uploaded, but the picture note couldn't be created. See console.");
+          }
         }
+
+        // === Log all uploads (local or remote) ===
+        await this.logUpload(originalFilename, uploadedUrl, picId, {
+          file: fileOrUrl instanceof TFile ? fileOrUrl : undefined,
+          pic,
+          picNote,
+          sourceNote,
+        });
 
         return uploadedUrl;
       } catch (err: any) {
@@ -299,56 +309,17 @@ export class PicsUploader {
       }
     }
 
-
-
-
-  // === Alt text generator (GPT integration) ===
-  public async generateAltText(imageUrl: string, fallback: string): Promise<string> {
-    if (!this.settings.chatgptApiKey) {
-      return fallback;
-    }
-
-    try {
-      const resp = await requestUrl({
-        url: "https://api.openai.com/v1/chat/completions",
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${this.settings.chatgptApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          messages: [
-            {
-              role: "system",
-              content: "You are an assistant that writes short, clear alt text for images.",
-            },
-            {
-              role: "user",
-              content: [
-                { type: "text", text: "Write a short alt text for this image." },
-                { type: "image_url", image_url: { url: imageUrl } },
-              ],
-            },
-          ],
-          max_tokens: 50,
-        }),
-      });
-
-      const alt = resp.json?.choices?.[0]?.message?.content?.trim();
-      return alt || fallback;
-    } catch (err) {
-      console.error("Alt text generation failed:", err);
-      return fallback;
-    }
-  }
-
   // === Upload logging ===
-  private async logUpload(originalFilename: string, uploadedUrl: string, file?: TFile) {
+  private async logUpload(
+    originalFilename: string,
+    uploadedUrl: string,
+    picId: string,
+    context: { file?: TFile; pic: SomePic | null; picNote: TFile | null; sourceNote: TFile | null }
+  ) {
     if (!this.settings.maintainPicsLog) return;
+    const { file, pic, picNote, sourceNote } = context;
 
-    const noteFile = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
-    const noteLink = noteFile ? `[[${noteFile.basename}]]` : "";
+    const noteLink = sourceNote ? `[[${sourceNote.basename}]]` : "";
     const uploadedOn = moment().format("YYYY-MM-DD HH:mm:ss");
 
     let takenOn = "";
@@ -363,18 +334,19 @@ export class PicsUploader {
         console.warn(`No EXIF date for ${originalFilename}`, err);
       }
     }
+    // Remote uploads: some.pics read the EXIF for us.
+    const exifDate = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}:\d{2}:\d{2})/.exec(pic?.exif?.["Date/Time Original"] ?? "");
+    if (!takenOn && exifDate) takenOn = `${exifDate[1]}-${exifDate[2]}-${exifDate[3]} ${exifDate[4]}`;
 
     // Build links
-    const filePart = uploadedUrl.split("/").pop() || "";
-    const picId = filePart.split(".")[0];
-    const namespace = uploadedUrl.split("/")[3];
-    const webViewUrl = `https://some.pics/${namespace}/${picId}`;
     const editLink = `[✏️](edit-somepics-${picId})`;
-    const webLink = `[📷](${webViewUrl})`;
+    const webLink = `[📷](${this.picNotes.pageUrl(picId)})`;
     const uploadedOnLink = `[${uploadedOn}](${uploadedUrl})`;
+    // With picture notes on, the file name links to the picture's note. The pipe is escaped for the table.
+    const nameCell = picNote ? `[[${picNote.basename}\\|${originalFilename}]]` : originalFilename;
 
     const logRow =
-      `| ${editLink} | ${webLink} | ${originalFilename} | ${noteLink} | ${uploadedOnLink} | ${takenOn} |\n`;
+      `| ${editLink} | ${webLink} | ${nameCell} | ${noteLink} | ${uploadedOnLink} | ${takenOn} |\n`;
 
     try {
       const basePath = this.settings.picsLogPath?.trim() || "_pics-upload-log.md";
@@ -579,7 +551,7 @@ export class PicsUploader {
   }
 
   // === Fetch current metadata for a pic (for editing UI) ===
-  public async fetchMetadata(picId: string): Promise<Record<string, any> | null> {
+  public async fetchMetadata(picId: string, quiet = false): Promise<Record<string, any> | null> {
     try {
       const resp = await requestUrl({
         url: `https://api.omg.lol/address/${this.settings.username}/pics/${picId}`,
@@ -591,7 +563,7 @@ export class PicsUploader {
 
       if (resp.status !== 200) {
         console.error("Failed to fetch metadata:", resp);
-        new Notice("Failed to fetch photo info.");
+        if (!quiet) new Notice("Failed to fetch photo info.");
         return null;
       }
 
@@ -626,6 +598,41 @@ export class PicsUploader {
 
 
 
+  /**
+   * The upload button in a picture note: sends the note's description, alt
+   * text and flat tags to some.pics. Hide-from-public is left as it is.
+   */
+  public async publishPicNote(file: TFile) {
+    const picId = this.picNotes.idForNote(file);
+    if (!picId) return;
+    const fromNote = await this.picNotes.readNote(file, picId);
+    if (!fromNote) {
+      new Notice("Couldn't find this picture's image line in the note.");
+      return;
+    }
+    const current = await this.fetchMetadata(picId);
+    if (!current) return;
+    await this.updateMetadata(picId, fromNote.description, fromNote.tags.join(", "), !!current.hide_from_public, fromNote.altText);
+  }
+
+  /** Rewrites the picture note from some.pics, e.g. after a change on the website. */
+  public async reloadPicNote(file: TFile) {
+    const picId = this.picNotes.idForNote(file);
+    if (!picId) return;
+    const pic = await this.fetchMetadata(picId);
+    if (!pic) return;
+    await this.picNotes.refreshNote(file, pic as SomePic);
+    new Notice("Picture note reloaded from some.pics ✅");
+  }
+
+  /** After an edit, brings the picture's note (if any) in line with some.pics. */
+  public async refreshPicNote(picId: string) {
+    const note = this.picNotes.findNote(picId);
+    if (!note) return;
+    const pic = await this.fetchMetadata(picId, true);
+    if (pic) await this.picNotes.refreshNote(note, pic as SomePic);
+  }
+
   // === Open the edit modal for an existing some.pics image ===
   public async openEditModal(picId: string) {
     try {
@@ -642,6 +649,23 @@ export class PicsUploader {
         console.warn("Unexpected metadata format:", existing);
         new Notice("Unexpected photo data format. Check console.");
         return;
+      }
+
+      // Opened from the picture note itself: the note is the source for the text fields.
+      const note = this.picNotes.findNote(picId);
+      const active = this.app.workspace.getActiveFile();
+      const fromNote = note && active?.path === note.path ? await this.picNotes.readNote(note, picId) : null;
+      if (fromNote) {
+        existing.description = fromNote.description;
+        existing.alt_text = fromNote.altText;
+        existing.tags = fromNote.tags;
+      } else if (note) {
+        // Flat tags added in the picture note show up here too, so Update sends them to some.pics.
+        const tags: string[] = Array.isArray(existing.tags) ? [...existing.tags] : [];
+        for (const tag of this.picNotes.flatTags(note)) {
+          if (!tags.some((t) => t.toLowerCase() === tag.toLowerCase())) tags.push(tag);
+        }
+        existing.tags = tags;
       }
 
       const modal = new PicUploadModal(

@@ -33,25 +33,6 @@ function stripFrontmatter(content: string): {
 }
 
 
-// ======= only publish fenced content ======= 
-function extractFencedContent(body: string): {
-  content: string;
-  syntax: string;
-} {
-  const match = body.match(/```(\w+)?\n([\s\S]*?)```/m);
-
-  if (!match) {
-    throw new Error(
-      "Paste.lol requires content inside a ``` fenced code block."
-    );
-  }
-
-  return {
-    syntax: match[1] ?? "text",
-    content: match[2].trimEnd(),
-  };
-}
-
 // ======= title normalization ======= 
 
 function normalizePasteTitle(input: string): string {
@@ -109,7 +90,8 @@ export class PasteBinPublisher {
     if (file.extension !== "md") {
       content = body.trim();
     } else {
-      const fenced = body.match(/```(?:\w+)?\n([\s\S]*?)```/m);
+      // Fences start a line; "``` css" (with a space) counts too.
+      const fenced = body.match(/^```[ \t]*(?:[\w+-]+)?[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/m);
       content = fenced ? fenced[1].trimEnd() : body.trim();
     }
 

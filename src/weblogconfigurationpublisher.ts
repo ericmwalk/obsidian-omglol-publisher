@@ -22,7 +22,7 @@ export class WeblogConfigurationPublisher {
   private addCommand() {
     this.plugin.addCommand({
       id: "publish-weblog-configuration",
-      name: "Update Weblog Configuration",
+      name: "Update weblog configuration",
       callback: () => this.publishActiveNote(),
     });
   }
@@ -73,8 +73,9 @@ export class WeblogConfigurationPublisher {
   private async confirmPublish(): Promise<boolean> {
     return new Promise((resolve) => {
       const modal = new Modal(this.app);
+      modal.modalEl.addClass("omg-modal");
 
-      modal.titleEl.setText("Confirm Weblog Configuration Update");
+      modal.titleEl.setText("Confirm weblog configuration update");
 
       modal.contentEl.createEl("p", {
         text: "This will immediately replace your weblog configuration.",
@@ -100,7 +101,7 @@ export class WeblogConfigurationPublisher {
         });
 
       new ButtonComponent(buttonRow)
-        .setButtonText("Update Configuration")
+        .setButtonText("Update configuration")
         .setCta()
         .onClick(() => {
           modal.close();

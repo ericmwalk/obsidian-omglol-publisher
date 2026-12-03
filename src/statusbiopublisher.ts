@@ -28,7 +28,7 @@ export class StatusBioPublisher {
   private addCommand() {
     this.plugin.addCommand({
       id: "publish-status-bio",
-      name: "Update Status.lol Bio",
+      name: "Update status.lol bio",
       callback: () => this.publishActiveNote(),
     });
   }
@@ -121,8 +121,9 @@ export class StatusBioPublisher {
   private async confirmPublish(): Promise<boolean> {
     return new Promise((resolve) => {
       const modal = new Modal(this.app);
+      modal.modalEl.addClass("omg-modal");
 
-      modal.titleEl.setText("Confirm Status Bio Update");
+      modal.titleEl.setText("Confirm status bio update");
 
       modal.contentEl.createEl("p", {
         text: "This will immediately update your status.lol bio.",
@@ -144,7 +145,7 @@ export class StatusBioPublisher {
         });
 
       new ButtonComponent(buttonRow)
-        .setButtonText("Update Bio")
+        .setButtonText("Update bio")
         .setCta()
         .onClick(() => {
           modal.close();

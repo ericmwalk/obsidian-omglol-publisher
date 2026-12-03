@@ -1,10 +1,10 @@
 {
   "id": "statuslol-post",
   "name": "OMG.lol Publisher",
-  "minAppVersion": "1.4.4",
-  "description": "Allows you to post to weblogs.lol, status.lol, some.pics and paste.lol.",
+  "minAppVersion": "1.6.6",
+  "description": "Post to weblog.lol, status.lol, some.pics and paste.lol from your notes, and share posts to Mastodon.",
   "author": "Eric Walker",
   "authorUrl": "https://runs.lol",
   "isDesktopOnly": false,
-  "version": "2.8.5"
+  "version": "3.0.0"
 }

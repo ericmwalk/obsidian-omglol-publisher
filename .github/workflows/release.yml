@@ -19,7 +19,7 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "18.x"
+          node-version: "20.x"
 
       - name: Install and build dependencies
         run: |
@@ -43,11 +43,13 @@ jobs:
           if [ ! -f versions.json ]; then
             echo "{}" > versions.json
           fi
-          jq --arg v "v$version" --arg ver "$version" '.[$v]=$ver' versions.json > tmp.$$.json && mv tmp.$$.json versions.json
+          minapp=$(jq -r .minAppVersion manifest.json)
+          jq --arg v "$version" --arg min "$minapp" '.[$v]=$min' versions.json > tmp.$$.json && mv tmp.$$.json versions.json
           cat versions.json
 
       - name: Commit version updates
         run: |
+          version=$(jq -r .version manifest.json)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add manifest.json versions.json

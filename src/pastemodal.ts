@@ -10,6 +10,7 @@ export class PasteModal extends Modal {
     private onSubmit: (result: { title: string; listed: boolean }) => Promise<void>
   ) {
     super(app);
+    this.modalEl.addClass("omg-modal");
     this.defaultTitle = defaultTitle;
   }
 
@@ -18,7 +19,7 @@ export class PasteModal extends Modal {
   onOpen() {
     const { contentEl } = this;
 
-    contentEl.createEl("h2", { text: "Publish to paste.lol" });
+    this.setTitle("Publish to paste.lol");
 
     new Setting(contentEl)
       .setName("Paste name")

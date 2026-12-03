@@ -16,6 +16,8 @@ export class PicUploadModal extends Modal {
   altText: string = "";
   previewUrl: string = ""; // for thumbnail
   remoteUrl?: string;
+  localFile?: File; // picked from the device, not in the vault
+  localPreviewUrl: string = "";
 
 
   constructor(
@@ -26,6 +28,7 @@ export class PicUploadModal extends Modal {
     existingData?: any
   ) {
     super(app);
+    this.modalEl.addClass("omg-modal");
     this.uploader = uploader;
     this.file = file;
     this.picId = picId;
@@ -33,6 +36,9 @@ export class PicUploadModal extends Modal {
   // Detect remote upload
   if (existingData?.remoteUrl) {
     this.remoteUrl = existingData.remoteUrl;
+  }
+  if (existingData?.localFile) {
+    this.localFile = existingData.localFile;
   }
 
     // Prefill if editing
@@ -55,12 +61,7 @@ export class PicUploadModal extends Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", {
-      text: this.file || this.remoteUrl
-        ? "Upload Image to some.pics"
-        : "Edit some.pics Image",
-
-    });
+    this.setTitle(this.isUpload ? "Upload image to some.pics" : "Edit some.pics image");
     // Debugging console.log("Preview URL in modal:", this.previewUrl);
 
     // Thumbnail preview if editing
@@ -71,6 +72,12 @@ export class PicUploadModal extends Modal {
     // Show preview for remote upload
     if (this.remoteUrl) {
       contentEl.createEl("img", { attr: { src: this.remoteUrl }, cls: "somepics-preview-img" });
+    }
+
+    // Show preview for a photo picked from the device
+    if (this.localFile) {
+      this.localPreviewUrl ||= URL.createObjectURL(this.localFile);
+      contentEl.createEl("img", { attr: { src: this.localPreviewUrl }, cls: "somepics-preview-img" });
     }
 
     // === Prefilled fields ===
@@ -100,8 +107,8 @@ export class PicUploadModal extends Modal {
         text.inputEl.classList.add("somepics-textarea");
       });
 
-    const altSetting = new Setting(contentEl)
-      .setName("Alt Text")
+    new Setting(contentEl)
+      .setName("Alt text")
       .addTextArea((text) => {
         text
           .setValue(this.altText)
@@ -112,21 +119,6 @@ export class PicUploadModal extends Modal {
         text.inputEl.rows = 2;
         text.inputEl.classList.add("somepics-textarea", "alt-text-field");
       });
-
-    if (this.uploader.settings.chatgptApiKey) {
-      altSetting.addButton((btn) => {
-        btn.setButtonText("Generate").onClick(async () => {
-          const imageUrl = this.remoteUrl || this.previewUrl;
-          if (!imageUrl) return;
-          btn.setButtonText("...").setDisabled(true);
-          const alt = await this.uploader.generateAltText(imageUrl, this.file?.name || "image");
-          this.altText = alt;
-          const altField = this.contentEl.querySelector(".alt-text-field") as HTMLTextAreaElement | null;
-          if (altField) altField.value = alt;
-          btn.setButtonText("Generate").setDisabled(false);
-        });
-      });
-    }
 
     new Setting(contentEl)
       .setName("Hide from public feed")
@@ -148,25 +140,17 @@ export class PicUploadModal extends Modal {
     new Setting(contentEl)
     .addButton((btn) =>
       btn
-        .setButtonText(this.file || this.remoteUrl ? "Upload" : "Update")
+        .setButtonText(this.isUpload ? "Upload" : "Update")
         .setCta()
         .onClick(async () => {
           try {
             const finalAlt = this.altText;
 
             // === Perform upload or update ===
-            if (this.remoteUrl) {
+            const source = this.remoteUrl ?? this.localFile ?? this.file;
+            if (source) {
               await this.uploader.uploadFile(
-                this.remoteUrl,
-                this.description,
-                this.hidden,
-                finalAlt,
-                this.tags,
-                this.postToMastodon
-              );
-            } else if (this.file) {
-              await this.uploader.uploadFile(
-                this.file,
+                source,
                 this.description,
                 this.hidden,
                 finalAlt,
@@ -187,9 +171,11 @@ export class PicUploadModal extends Modal {
               } else if (!this.postToMastodon && this.wasOnMastodon) {
                 await this.uploader.removeFromMastodon(this.picId);
               }
+
+              await this.uploader.refreshPicNote(this.picId);
             }
 
-            new Notice(this.file || this.remoteUrl ? "Uploaded ✅" : "Updated ✅");
+            new Notice(this.isUpload ? "Uploaded ✅" : "Updated ✅");
             this.close();
           } catch (err) {
             console.error("Action failed:", err);
@@ -201,8 +187,13 @@ export class PicUploadModal extends Modal {
       );
   }
 
+  private get isUpload(): boolean {
+    return !!(this.file || this.remoteUrl || this.localFile);
+  }
+
   onClose() {
     const { contentEl } = this;
     contentEl.empty();
+    if (this.localPreviewUrl) URL.revokeObjectURL(this.localPreviewUrl);
   }
 }

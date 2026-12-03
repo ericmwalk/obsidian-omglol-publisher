@@ -28,7 +28,7 @@ export class ProfileWebPublisher {
   private addCommand() {
     this.plugin.addCommand({
       id: "publish-profile-web",
-      name: "Publish Profile Web Page",
+      name: "Publish profile web page",
       callback: () => this.publishActiveNote(),
     });
   }
@@ -122,8 +122,9 @@ export class ProfileWebPublisher {
 private async confirmPublish(): Promise<boolean> {
   return new Promise((resolve) => {
     const modal = new Modal(this.app);
+    modal.modalEl.addClass("omg-modal");
 
-    modal.titleEl.setText("Confirm Profile Web Publish");
+    modal.titleEl.setText("Confirm profile web publish");
 
     modal.contentEl.createEl("p", {
       text: "This will immediately replace your live omg.lol profile page.",

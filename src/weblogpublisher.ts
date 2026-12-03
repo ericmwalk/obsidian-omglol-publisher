@@ -1,6 +1,10 @@
-import { App, MarkdownView, Notice, Plugin, TFile, TFolder, requestUrl, normalizePath, FuzzySuggestModal, Modal, ButtonComponent, parseYaml, stringifyYaml } from "obsidian";
+import { App, MarkdownView, Notice, Plugin, TFile, TFolder, requestUrl, normalizePath, FuzzySuggestModal, Modal, ButtonComponent, parseYaml, stringifyYaml, moment as obsidianMoment } from "obsidian";
 import { CombinedSettings } from "./types";
 import { WeblogFrontmatterModal, WeblogFrontmatterValues } from "./weblogfrontmattermodal";
+import { MastodonPoster, TootDraft } from "./mastodonposter";
+import { MastodonModalResult, MastodonPostModal } from "./mastodonpostmodal";
+
+const moment = obsidianMoment as unknown as typeof import("moment");
 
 // Shape of an entry as returned by GET /weblog/entries.
 interface WeblogApiEntry {
@@ -24,11 +28,14 @@ interface PromptFrontmatterInput {
 }
 
 export class WeblogPublisher {
+  private mastodon: MastodonPoster;
+
   constructor(
     private app: App,
     private settings: CombinedSettings,
     private plugin: Plugin
   ) {
+    this.mastodon = new MastodonPoster(settings);
     if (this.settings.enableWeblog !== false) {
       this.addCommand();
     }
@@ -37,21 +44,32 @@ export class WeblogPublisher {
   private addCommand() {
     this.plugin.addCommand({
       id: "publish-weblog-post",
-      name: "Publish to Weblog",
+      name: "Publish to weblog",
       callback: () => this.publishCurrentNote(),
     });
     this.plugin.addCommand({
       id: "delete-weblog-post",
-      name: "Delete Weblog Post/Page",
+      name: "Delete weblog post/page",
       callback: () => this.deleteCurrentPost(),
     });
 
     this.plugin.addCommand({
       id: "import-weblog-posts",
-      name: "Import Weblog Posts from omg.lol",
+      name: "Import weblog posts from omg.lol",
       callback: () => this.importWeblogPosts(),
     });
 
+    this.plugin.addCommand({
+      id: "post-weblog-to-mastodon",
+      name: "Post this weblog post to Mastodon",
+      callback: () => this.tootCurrentNote(),
+    });
+
+  }
+
+  /** Notes still being posted; see OmglolPublish.postingNotes. */
+  private get posting(): { postingNotes: Set<TFile>; stillPosting: (file: TFile) => boolean } {
+    return this.plugin as unknown as { postingNotes: Set<TFile>; stillPosting: (file: TFile) => boolean };
   }
 
   public async publishCurrentNote(fromPrompt: boolean = false) {
@@ -65,6 +83,7 @@ export class WeblogPublisher {
       new Notice("No active markdown file.");
       return;
     }
+    if (this.posting.stillPosting(view.file)) return;
 
     const file = view.file;
     const content = await this.app.vault.read(file);
@@ -100,7 +119,6 @@ export class WeblogPublisher {
     const wasUpdate = Boolean(metadata.entry);
 
     const frontmatterTitle = metadata.title?.trim() ?? "";
-    const useTitle = frontmatterTitle.length > 0 ? frontmatterTitle : "";
 
     let slug = metadata.slug?.trim();
     if (!slug || slug === "undefined") {
@@ -109,22 +127,6 @@ export class WeblogPublisher {
 
     const date = metadata.date?.trim() || new Date().toISOString();
     const entryId = metadata.entry;
-
-    const tagsArray = metadata.tags ?? [];
-    const tagsLine = Array.isArray(tagsArray) && tagsArray.length > 0
-      ? `Tags: ${tagsArray.join(", ")}\n`
-      : "";
-
-    // Optional fields for Type, Status, and Template
-    const type = metadata.type?.trim();
-    const validTypeLine = type && type.toLowerCase() !== "post" ? `Type: ${type}\n` : "";
-
-    const apiStatus = metadata.status?.trim();
-    const statusLine = apiStatus ? `Status: ${apiStatus}\n` : "";
-
-    const templateKey = Object.keys(metadata).find((k: string) => k.toLowerCase() === "template");
-    const template = templateKey ? String(metadata[templateKey]).trim() : undefined;
-    const templateLine = template ? `Template: ${template}\n` : "";
 
     const rawBody = this.stripFrontmatter(content);
     const pathFormat = await this.getPostPathFormat();
@@ -144,10 +146,7 @@ export class WeblogPublisher {
       }
     }
 
-    const titleLine = useTitle.length > 0 ? `Title: ${useTitle}\n` : "";
-    const extraLines = this.buildExtraMetadataLines(metadata);
-
-    const fullPost = `${titleLine}Slug: ${slug}\n${extraLines}Date: ${date}\n${validTypeLine}${statusLine}${templateLine}${tagsLine}\n${bodyContent}`;
+    const fullPost = this.composePost(metadata, slug, date, bodyContent);
 
     const endpoint = entryId
       ? `https://api.omg.lol/address/${this.settings.username}/weblog/entry/${entryId}`
@@ -181,7 +180,7 @@ export class WeblogPublisher {
         if (allowRename) {
           await this.renameFileWithSlug(file, safeDate, returnedSlug);
         }
-        await this.moveFileToDateFolder(file, safeDate, isPage);
+        await this.moveFileToDateFolder(file, safeDate, isPage, this.isStatusPost(metadata));
 // THIS SHOULD BE CHANGED
 //        new Notice(entryId ? "🔁 Weblog post updated." : "✅ Weblog post published.");
         const isDraft = status === "draft";
@@ -200,6 +199,18 @@ export class WeblogPublisher {
 
         new Notice(message);
 
+        if (!isDraft && !isPage && this.shouldOfferMastodon(metadata, date)) {
+          const location = typeof entry.location === "string" ? entry.location : undefined;
+          await this.offerMastodon(file, {
+            metadata,
+            entryId: entry.entry,
+            slug: returnedSlug,
+            date,
+            body: bodyContent,
+            link: this.buildPostUrl(date, returnedSlug, isPage, pathFormat, location),
+          });
+        }
+
       } else {
         throw new Error("Response missing 'entry' data.");
       }
@@ -211,6 +222,7 @@ export class WeblogPublisher {
 
   // Publishes a single file (used by batchPublish)
     public async publishFile(file: TFile, pathFormat?: string) {
+      if (this.posting.stillPosting(file)) return;
       const content = await this.app.vault.read(file);
       const metadata = this.app.metadataCache.getCache(file.path)?.frontmatter;
 
@@ -223,31 +235,12 @@ export class WeblogPublisher {
       const entryId = metadata.entry;
 
 
-      const tagsArray = metadata.tags ?? [];
-      const tagsLine = Array.isArray(tagsArray) && tagsArray.length > 0
-        ? `Tags: ${tagsArray.join(", ")}\n`
-        : "";
-
       const type = metadata.type?.trim();
-      const validTypeLine = type && type.toLowerCase() !== "post"
-        ? `Type: ${type}\n`
-        : "";
-      const apiStatus = metadata.status?.trim();
-      const statusLine = apiStatus ? `Status: ${apiStatus}\n` : "";
-
-      const templateKey = Object.keys(metadata).find((k: string) => k.toLowerCase() === "template");
-      const template = templateKey ? String(metadata[templateKey]).trim() : undefined;
-      const templateLine = template ? `Template: ${template}\n` : "";
 
       const rawBody = this.stripFrontmatter(content);
       const resolvedPathFormat = pathFormat ?? await this.getPostPathFormat();
       const { resolved: bodyContent } = this.resolveWikilinks(rawBody, file.path, resolvedPathFormat);
-      const titleLine = metadata.title?.trim()
-        ? `Title: ${metadata.title.trim()}\n`
-        : "";
-      const extraLines = this.buildExtraMetadataLines(metadata);
-
-      const fullPost = `${titleLine}Slug: ${slug}\n${extraLines}Date: ${date}\n${validTypeLine}${statusLine}${templateLine}${tagsLine}\n${bodyContent}`;
+      const fullPost = this.composePost(metadata, slug, date, bodyContent);
       const endpoint = entryId
         ? `https://api.omg.lol/address/${this.settings.username}/weblog/entry/${entryId}`
         : `https://api.omg.lol/address/${this.settings.username}/weblog/entry`;
@@ -270,7 +263,7 @@ export class WeblogPublisher {
           await this.injectOrUpdateFrontmatter(file, entry.entry, returnedSlug);
 
           const isPage = type?.toLowerCase() === "page";
-          await this.moveFileToDateFolder(file, this.getSafeDate(date), isPage);
+          await this.moveFileToDateFolder(file, this.getSafeDate(date), isPage, this.isStatusPost(metadata));
 
           new Notice(entryId ? "🔁 Weblog post updated." : "✅ Weblog post published.");
 
@@ -412,15 +405,14 @@ export class WeblogPublisher {
   private promptForImportPath(): Promise<string | null> {
     return new Promise((resolve) => {
       const modal = new Modal(this.app);
-      modal.titleEl.setText("Import Destination");
+      modal.modalEl.addClass("omg-modal");
+      modal.setTitle("Import destination");
       modal.contentEl.createEl("p", {
         text: "Enter the base folder path for imported posts (yyyy/mm subfolders will be created automatically):",
       });
 
-      const input = modal.contentEl.createEl("input", { type: "text" });
+      const input = modal.contentEl.createEl("input", { type: "text", cls: "omg-import-path-input" });
       input.placeholder = "weblog/posts";
-      input.style.width = "100%";
-      input.style.marginBottom = "1em";
 
       const buttonRow = modal.contentEl.createDiv({ cls: "modal-button-container" });
 
@@ -618,6 +610,41 @@ export class WeblogPublisher {
     return typeof metadata === "object" ? { ...metadata } : {};
   }
 
+  // Nested tags like Dogs/Lainey add context in Obsidian. With skipNestedTags
+  // on they stay there and only flat tags are published.
+  private publishedTags(tags: unknown): string[] {
+    if (!Array.isArray(tags)) return [];
+    return tags
+      .map((tag) => String(tag ?? "").trim())
+      .filter((tag) => tag !== "" && !(this.settings.skipNestedTags && tag.includes("/")));
+  }
+
+  private buildTagsLine(tags: unknown): string {
+    const published = this.publishedTags(tags);
+    return published.length > 0 ? `Tags: ${published.join(", ")}\n` : "";
+  }
+
+  // The text sent to the weblog API: metadata lines, a blank line, then the body.
+  private composePost(metadata: Record<string, any>, slug: string, date: string, bodyContent: string): string {
+    const title = String(metadata.title ?? "").trim();
+    const titleLine = title ? `Title: ${title}\n` : "";
+
+    const type = metadata.type?.trim();
+    const validTypeLine = type && type.toLowerCase() !== "post" ? `Type: ${type}\n` : "";
+
+    const apiStatus = metadata.status?.trim();
+    const statusLine = apiStatus ? `Status: ${apiStatus}\n` : "";
+
+    const templateKey = Object.keys(metadata).find((k: string) => k.toLowerCase() === "template");
+    const template = templateKey ? String(metadata[templateKey]).trim() : undefined;
+    const templateLine = template ? `Template: ${template}\n` : "";
+
+    const tagsLine = this.buildTagsLine(metadata.tags);
+    const extraLines = this.buildExtraMetadataLines(metadata);
+
+    return `${titleLine}Slug: ${slug}\n${extraLines}Date: ${date}\n${validTypeLine}${statusLine}${templateLine}${tagsLine}\n${bodyContent}`;
+  }
+
   private buildExtraMetadataLines(metadata: Record<string, unknown>): string {
     let lines = "";
     for (const key of Object.keys(metadata)) {
@@ -625,6 +652,8 @@ export class WeblogPublisher {
 
       const value = metadata[key];
       if (value === null || value === undefined || value === "") continue;
+      // mastodon: holds the toot's link, or "skip". Only a link is worth publishing.
+      if (key.toLowerCase() === "mastodon" && !/^https?:\/\//.test(String(value))) continue;
 
       const formatted = Array.isArray(value)
         ? value.join(", ")
@@ -699,7 +728,7 @@ export class WeblogPublisher {
     };
 
 // Fix for existing Frontmatter
-    new WeblogFrontmatterModal(this.app, async (values) => {
+    new WeblogFrontmatterModal(this.app, (values) => { void (async () => {
       await this.app.fileManager.processFrontMatter(file, (fm) => {
         // Only set what your plugin owns
         if (values.title?.trim()) fm.title = values.title.trim();
@@ -715,7 +744,235 @@ export class WeblogPublisher {
       });
 
       window.setTimeout(() => { void this.publishCurrentNote(true); }, 300);
-    }, existing).open();
+    })(); }, existing).open();
+  }
+
+  // ===== Mastodon =====
+
+  /** A post that just went public is offered once, unless it's older than the cutoff or already handled. */
+  private shouldOfferMastodon(metadata: Record<string, any>, date: string): boolean {
+    if (!this.mastodon.isConfigured) return false;
+    if (String(metadata.mastodon ?? "").trim()) return false; // already posted, or skipped
+    const since = this.settings.mastodonSince?.trim();
+    return !since || this.getSafeDate(date) >= since;
+  }
+
+  /** The "Post this weblog post to Mastodon" command, for posts that are already published. */
+  private async tootCurrentNote() {
+    if (!this.mastodon.isConfigured) {
+      new Notice("Set up Mastodon in the plugin settings first.");
+      return;
+    }
+    const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+    if (!file) {
+      new Notice("No active markdown file.");
+      return;
+    }
+
+    const content = await this.app.vault.read(file);
+    let metadata = this.app.metadataCache.getCache(file.path)?.frontmatter;
+    if (!metadata) {
+      const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
+      if (fmMatch) {
+        try { metadata = parseYaml(fmMatch[1]); } catch { /* leave undefined */ }
+      }
+    }
+    if (!metadata?.entry || String(metadata.status ?? "").toLowerCase() !== "published") {
+      new Notice("Publish this post to your weblog first.");
+      return;
+    }
+    const existing = String(metadata.mastodon ?? "").trim();
+    if (/^https?:\/\//.test(existing)) {
+      new Notice(`Already on Mastodon: ${existing}`);
+      return;
+    }
+
+    const slug = String(metadata.slug ?? "").trim() || this.getEffectiveSlug(metadata.title, content, file.name);
+    const date = String(metadata.date ?? "").trim() || new Date().toISOString();
+    const isPage = String(metadata.type ?? "").toLowerCase() === "page";
+    const pathFormat = await this.getPostPathFormat();
+    const { resolved: body } = this.resolveWikilinks(this.stripFrontmatter(content), file.path, pathFormat);
+
+    await this.offerMastodon(file, {
+      metadata,
+      entryId: String(metadata.entry),
+      slug,
+      date,
+      body,
+      link: this.buildPostUrl(date, slug, isPage, pathFormat),
+    });
+  }
+
+  /**
+   * Shows the toot preview. Once it's posted, the toot's link is saved as
+   * `mastodon:` in the note's frontmatter and the entry is published again so
+   * the link reaches omg.lol too. Skip saves `mastodon: skip` so it isn't offered again.
+   */
+  private async offerMastodon(
+    file: TFile,
+    post: { metadata: Record<string, any>; entryId: string; slug: string; date: string; body: string; link: string }
+  ) {
+    const draft: TootDraft = {
+      text: await this.mastodon.renderToot({
+        title: String(post.metadata.title ?? ""),
+        link: post.link,
+        body: post.body,
+        tags: this.publishedTags(post.metadata.tags),
+      }),
+      images: this.mastodon.findImages(post.body),
+      visibility: this.settings.mastodonVisibility ?? "public",
+    };
+
+    const result = await new Promise<MastodonModalResult>((resolve) => {
+      new MastodonPostModal(this.app, this.mastodon, draft, resolve).open();
+    });
+    if (result === null) return;
+
+    await this.setFrontmatterField(file, "mastodon", result === "skip" ? "skip" : result.url);
+    if (result !== "skip") await this.addMastodonLinkToEntry(post, result.url);
+  }
+
+  /** Publishes the entry again so the toot's link reaches omg.lol as a Mastodon: metadata line. */
+  private async addMastodonLinkToEntry(
+    post: { metadata: Record<string, any>; entryId: string; slug: string; date: string; body: string },
+    url: string
+  ) {
+    try {
+      const fullPost = this.composePost({ ...post.metadata, mastodon: url }, post.slug, post.date, post.body);
+      await requestUrl({
+        method: "POST",
+        url: `https://api.omg.lol/address/${this.settings.username}/weblog/entry/${post.entryId}`,
+        headers: {
+          Authorization: `Bearer ${this.settings.apiToken || this.settings.token}`,
+          "Content-Type": "text/plain",
+        },
+        body: fullPost,
+      });
+      new Notice("🐘 Posted to Mastodon.");
+    } catch (error) {
+      console.error("Error adding the Mastodon link to the weblog post:", error);
+      new Notice("🐘 Posted to Mastodon, but its link couldn't be added to the weblog post. Publish again to add it.");
+    }
+  }
+
+  get mastodonReady(): boolean {
+    return this.mastodon.isConfigured;
+  }
+
+  /**
+   * Publishes a status as an untitled weblog post tagged Status. Returns the note and
+   * the link for status.lol's Respond button: the toot, or the post when it wasn't tooted.
+   * With `existing`, that note becomes the post (dated now, tagged Status, title removed)
+   * instead of a new note being created.
+   */
+  public async publishStatusPost(text: string, shareToMastodon: boolean, existing?: TFile): Promise<{ file: TFile; link: string } | null> {
+    const now = moment();
+    const date = now.format("YYYY-MM-DD HH:mm");
+    const slug = this.slugify(text) || now.format("HHmm");
+    const metadata: Record<string, any> = { date, status: "published", tags: ["Status"] };
+    let file: TFile;
+
+    if (existing) {
+      file = existing;
+      await this.app.fileManager.processFrontMatter(file, (fm) => {
+        const tags: unknown[] = Array.isArray(fm.tags)
+          ? fm.tags
+          : typeof fm.tags === "string" ? fm.tags.split(",").map((t: string) => t.trim()).filter(Boolean) : [];
+        if (!this.isStatusPost({ tags })) tags.unshift("Status");
+        delete fm.title;
+        fm.date = date;
+        fm.status = "published";
+        fm.tags = tags;
+        Object.assign(metadata, fm);
+      });
+    } else {
+      const folder = normalizePath(this.statusFolder() || this.settings.autoOrganizeBasePath?.trim() || this.settings.weblogImportPath?.trim() || "/");
+      let path = normalizePath(`${folder}/${now.format("YYYY-MM-DD")}_${slug}.md`);
+      for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) {
+        path = normalizePath(`${folder}/${now.format("YYYY-MM-DD")}_${slug}-${n}.md`);
+      }
+      if (folder !== "/" && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+      file = await this.app.vault.create(path, `---\ndate: ${date}\nstatus: published\ntags:\n  - Status\n---\n${text}\n`);
+    }
+    // Released by the status publisher once the status is up and statuslog: is saved.
+    this.posting.postingNotes.add(file);
+
+    try {
+      const pathFormat = await this.getPostPathFormat();
+      const { resolved: body } = this.resolveWikilinks(text, file.path, pathFormat);
+      const response = await requestUrl({
+        method: "POST",
+        url: `https://api.omg.lol/address/${this.settings.username}/weblog/entry`,
+        headers: {
+          Authorization: `Bearer ${this.settings.apiToken || this.settings.token}`,
+          "Content-Type": "text/plain",
+        },
+        body: this.composePost(metadata, slug, date, body),
+      });
+      const entry = response.json?.response?.entry;
+      if (!entry) throw new Error("Response missing 'entry' data.");
+
+      const returnedSlug = entry.slug || slug;
+      await this.injectOrUpdateFrontmatter(file, entry.entry, returnedSlug);
+      const safeDate = this.getSafeDate(date);
+      if (this.settings.enableRenaming) await this.renameFileWithSlug(file, safeDate, returnedSlug);
+      await this.moveFileToDateFolder(file, safeDate, false, true);
+      new Notice("✅ Weblog post published.");
+
+      const location = typeof entry.location === "string" ? entry.location : undefined;
+      const link = this.buildPostUrl(date, returnedSlug, false, pathFormat, location);
+      if (!shareToMastodon || !this.mastodon.isConfigured) {
+        await this.setFrontmatterField(file, "mastodon", "skip");
+        return { file, link };
+      }
+      try {
+        const url = await this.mastodon.post(
+          {
+            text: await this.mastodon.renderToot({ title: "", link, body, tags: this.publishedTags(metadata.tags) }),
+            images: this.mastodon.findImages(body),
+            visibility: this.settings.mastodonVisibility ?? "public",
+          },
+          `${entry.entry}-${Date.now()}`
+        );
+        await this.setFrontmatterField(file, "mastodon", url);
+        await this.addMastodonLinkToEntry({ metadata, entryId: entry.entry, slug: returnedSlug, date, body }, url);
+        return { file, link: url };
+      } catch (error) {
+        console.error("Mastodon post failed:", error);
+        new Notice(`❌ Weblog post is up, but Mastodon failed: ${error instanceof Error ? error.message : error}. Use "Post this weblog post to Mastodon" to try again.`, 10000);
+      }
+      return { file, link };
+    } catch (error) {
+      console.error("Error publishing the status as a weblog post:", error);
+      new Notice(`❌ Couldn't publish to the weblog. The note was saved as ${file.path}.`, 10000);
+      this.posting.postingNotes.delete(file);
+      return null;
+    }
+  }
+
+  /** The post's public address. Toots need the full URL, even with relative links on. */
+  private buildPostUrl(date: string, slug: string, isPage: boolean, pathFormat: string, location?: string): string {
+    const base = this.settings.weblogBaseUrl?.trim() || `https://${this.settings.username}.weblog.lol`;
+    if (location?.startsWith("/")) return this.joinUrlSegments(base, location);
+    const datePath = isPage ? "" : this.applyPhpDateFormat(pathFormat, date);
+    return this.joinUrlSegments(base, datePath, slug);
+  }
+
+  private async setFrontmatterField(file: TFile, key: string, value: string) {
+    try {
+      await this.app.fileManager.processFrontMatter(file, (fm) => {
+        fm[key] = value;
+      });
+    } catch {
+      // Fallback for iOS where processFrontMatter may fail due to IDB unavailability
+      const raw = await this.app.vault.read(file);
+      const fmRegex = /^---\n([\s\S]*?)\n---\n?/;
+      const match = raw.match(fmRegex);
+      if (!match) return;
+      const fm = parseYaml(match[1]) || {};
+      fm[key] = value;
+      await this.app.vault.modify(file, raw.replace(fmRegex, `---\n${stringifyYaml(fm).trim()}\n---\n\n`));
+    }
   }
 
   // ===== Delete Logic =====
@@ -815,10 +1072,12 @@ private resolveWikilinks(body: string, sourceFilePath: string, pathFormat: strin
 } {
   const unresolvedPublished: string[] = [];
   // Match [[file]], [[file|alias]], [[file#heading]], [[file#heading|alias]]
-  // Negative lookbehind excludes ![[...]] image embeds
-  const wikilinkRegex = /(?<!!)\[\[([^\]#|]+)(?:#[^\]|]*)?\|?([^\]]*)\]\]/g;
+  // A leading ! marks an ![[...]] embed, which is left untouched. (No lookbehind:
+  // older iOS can't parse it, and the whole plugin would fail to load.)
+  const wikilinkRegex = /(!?)\[\[([^\]#|]+)(?:#[^\]|]*)?\|?([^\]]*)\]\]/g;
 
-  const resolved = body.replace(wikilinkRegex, (_match, filename, alias) => {
+  const resolved = body.replace(wikilinkRegex, (match, bang, filename, alias) => {
+    if (bang) return match;
     const name = filename.trim();
     const displayText = alias?.trim() || name;
 
@@ -949,7 +1208,8 @@ private detectImageEmbeds(body: string): string[] {
 private async warnAndConfirm(unresolvedLinks: string[], imageEmbeds: string[]): Promise<boolean> {
   return new Promise((resolve) => {
     const modal = new Modal(this.app);
-    modal.titleEl.setText("Publishing Warnings");
+    modal.modalEl.addClass("omg-modal");
+    modal.titleEl.setText("Publishing warnings");
 
     if (unresolvedLinks.length > 0) {
       modal.contentEl.createEl("p", {
@@ -984,7 +1244,7 @@ private async warnAndConfirm(unresolvedLinks: string[], imageEmbeds: string[]): 
       .onClick(() => modal.close());
 
     new ButtonComponent(buttonRow)
-      .setButtonText("Publish Anyway")
+      .setButtonText("Publish anyway")
       .setCta()
       .onClick(() => { proceed = true; modal.close(); });
 
@@ -992,13 +1252,31 @@ private async warnAndConfirm(unresolvedLinks: string[], imageEmbeds: string[]): 
   });
 }
 
-private async moveFileToDateFolder(file: TFile, date: string, isPage: boolean) {
-  if (!this.settings.enableAutoOrganize || !this.settings.autoOrganizeBasePath || isPage) return;
-  if (!date.match(/^\d{4}-\d{2}-\d{2}$/)) return;
+/** True when the post is tagged Status (tags as a list or a comma-separated string). */
+private isStatusPost(metadata: Record<string, any> | undefined): boolean {
+  const tags = metadata?.tags;
+  const list: unknown[] = Array.isArray(tags) ? tags : typeof tags === "string" ? tags.split(",") : [];
+  return list.some((tag) => String(tag).trim().replace(/^#/, "").toLowerCase() === "status");
+}
+
+/** The status notes folder, when "Create a note for each status" is on. */
+private statusFolder(): string {
+  return this.settings.createStatusNotes ? (this.settings.statusFolder?.trim() ?? "") : "";
+}
+
+// Status posts go under the status notes folder when it's in use (organized by its own
+// setting, and even with auto-organize off); everything else under the base path by yyyy/mm.
+private async moveFileToDateFolder(file: TFile, date: string, isPage: boolean, isStatus = false) {
+  const statusBase = isStatus ? this.statusFolder() : "";
+  if (isPage || !date.match(/^\d{4}-\d{2}-\d{2}$/)) return;
+  if (!statusBase && (!this.settings.enableAutoOrganize || !this.settings.autoOrganizeBasePath)) return;
 
   const [year, month] = date.split("-");
-  const base = this.settings.autoOrganizeBasePath.replace(/\/$/, "");
-  const targetFolder = normalizePath(`${base}/${year}/${month}`);
+  const base = (statusBase || this.settings.autoOrganizeBasePath!).replace(/\/$/, "");
+  const layout = statusBase ? (this.settings.statusFolderLayout ?? "month") : "month";
+  const targetFolder = normalizePath(
+    layout === "none" ? base : layout === "year" ? `${base}/${year}` : `${base}/${year}/${month}`
+  );
   const targetPath = normalizePath(`${targetFolder}/${file.name}`);
 
   if (normalizePath(file.path) === targetPath) return;
@@ -1013,9 +1291,10 @@ private async moveFileToDateFolder(file: TFile, date: string, isPage: boolean) {
 private async confirmDelete(message: string): Promise<boolean> {
   return new Promise((resolve) => {
     const modal = new Modal(this.app);
+    modal.modalEl.addClass("omg-modal");
     modal.modalEl.addClass("omg-confirm-modal");
 
-    modal.titleEl.setText("Confirm Delete");
+    modal.titleEl.setText("Confirm delete");
 
     modal.contentEl.createEl("p", { text: message });
     modal.contentEl.createEl("p", {
