@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@v4
@@ -21,64 +23,49 @@ jobs:
         with:
           node-version: "20.x"
 
-      - name: Install and build dependencies
-        run: |
-          npm ci
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Update manifest.json version from tag
+      - name: Check the tag matches manifest.json and versions.json
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          version="$tag"
-          echo "Setting manifest.json version to $version"
-          jq --arg ver "$version" '.version=$ver' manifest.json > tmp.$$.json && mv tmp.$$.json manifest.json
-          cat manifest.json
+          version=$(jq -r .version manifest.json)
+          minAppVersion=$(jq -r .minAppVersion manifest.json)
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag $tag does not match manifest.json version $version. Bump manifest.json and versions.json on dev before tagging."
+            exit 1
+          fi
+          if [ "$(jq -r --arg v "$version" '.[$v] // empty' versions.json)" != "$minAppVersion" ]; then
+            echo "::error::versions.json needs \"$version\": \"$minAppVersion\". Add it on dev before tagging."
+            exit 1
+          fi
+          echo "Releasing $version (minAppVersion $minAppVersion)"
 
       - name: Build plugin
         run: npm run build
 
-      - name: Update versions.json
-        run: |
-          version=$(jq -r .version manifest.json)
-          echo "Updating versions.json for version $version"
-          if [ ! -f versions.json ]; then
-            echo "{}" > versions.json
-          fi
-          minapp=$(jq -r .minAppVersion manifest.json)
-          jq --arg v "$version" --arg min "$minapp" '.[$v]=$min' versions.json > tmp.$$.json && mv tmp.$$.json versions.json
-          cat versions.json
+      # Signed record that these files were built from this repo at this tag.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
 
-      - name: Commit version updates
-        run: |
-          version=$(jq -r .version manifest.json)
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add manifest.json versions.json
-          if git diff --cached --quiet; then
-            echo "No changes to commit"
-          else
-            git commit -m "Bump version to $version"
-            git pull --rebase origin main || echo "No rebase needed"
-            git push origin HEAD:main
-          fi
-
-      - name: Prepare plugin folder
-        run: |
-          mkdir statuslol-post
-          cp main.js manifest.json styles.css statuslol-post/
-
-      - name: Zip plugin
-        run: |
-          zip -r statuslol-post.zip statuslol-post
-
+      # Release notes come from the annotated tag's message
+      # (git tag -a 1.2.8 -m "notes..."). A plain tag gets GitHub's generated notes.
       - name: Create GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release create "$tag" \
-            --title="$tag" \
-            --latest \
-            statuslol-post.zip \
-            main.js \
-            manifest.json \
-            styles.css
+          # actions/checkout turns annotated tags into plain ones; fetch the real tag back.
+          git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+          if [ "$(git cat-file -t "$tag")" = "tag" ]; then
+            git tag -l --format='%(contents)' "$tag" > release-notes.md
+            notes_args=(--notes-file release-notes.md)
+          else
+            notes_args=(--generate-notes)
+          fi
+          gh release create "$tag" --title="$tag" --latest "${notes_args[@]}" main.js manifest.json styles.css
