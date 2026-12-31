@@ -13,6 +13,9 @@ import { WeblogConfigurationPublisher } from "./weblogconfigurationpublisher";
 import { ProfileWebPublisher } from "./profilewebpublisher";
 import { StatusBioPublisher } from "./statusbiopublisher";
 import { NowPagePublisher } from "./nowpagepublisher";
+import { PicNotes } from "./picnotes";
+import { UpdateButton } from "./updatebutton";
+import { WordwrapPublisher } from "./wordwrappublisher";
 
 
 export default class OmglolPublish extends Plugin {
@@ -22,6 +25,16 @@ export default class OmglolPublish extends Plugin {
   weblogPublisher: WeblogPublisher | null = null;
   picsUploader: PicsUploader | null = null;
   pastebinPublisher: PasteBinPublisher | null = null;
+  // Notes still being posted (weblog post, toot, status). Publishing one again before
+  // that finishes would miss its mastodon: link and offer a second toot.
+  postingNotes = new Set<TFile>();
+
+  /** True (with a notice) while the note is still being posted. */
+  stillPosting(file: TFile): boolean {
+    if (!this.postingNotes.has(file)) return false;
+    new Notice("⏳ Still posting this note. Try again once it's done.");
+    return true;
+  }
 
   async onload() {
     await this.loadSettings();
@@ -37,7 +50,13 @@ export default class OmglolPublish extends Plugin {
     // === Status.lol ===
     if (this.settings.enableStatusPoster) {
       this.statusPublisher = new StatusPublisher(this.app, this.settings, this);
+      // On a status's note (it has statuslog:), the button sends the note's changes instead.
       this.addRibbonIcon("megaphone", "Post to status.lol", () => {
+        const active = this.app.workspace.getActiveFile();
+        if (active && this.statusPublisher?.statusIdForNote(active)) {
+          void this.statusPublisher.updateStatusFromNote(active);
+          return;
+        }
         void this.statusPublisher?.showStatusModal();
       });
     }
@@ -50,7 +69,7 @@ export default class OmglolPublish extends Plugin {
     // === Weblog.lol ===
     if (this.settings.enableWeblog) {
       this.weblogPublisher = new WeblogPublisher(this.app, this.settings, this);
-      this.addRibbonIcon("send", "Publish to omg.lol Weblog", () => {
+      this.addRibbonIcon("send", "Publish to omg.lol weblog", () => {
         void this.weblogPublisher?.publishCurrentNote?.();
       });
     }
@@ -58,7 +77,7 @@ export default class OmglolPublish extends Plugin {
     // === this is for batch uploading to weblog ===
     this.addCommand({
       id: "batch-publish-weblog",
-      name: "Batch Publish to Weblog",
+      name: "Batch publish to weblog",
       callback: async () => {
       const publisher = new WeblogPublisher(this.app, this.settings, this);
         await publisher.batchPublish();
@@ -77,6 +96,14 @@ export default class OmglolPublish extends Plugin {
     // === Now Page Publisher ===
     new NowPagePublisher(this.app, this.settings, this);
 
+    // === Update on omg.lol: one button that updates the open note, whatever it is ===
+    new UpdateButton(this.app, this);
+
+
+    // === Wordwrap ===
+    if (this.settings.enableWordwrap) {
+      new WordwrapPublisher(this.app, this.settings, this);
+    }
 
     // === some.pics ===
     if (this.settings.enablePics) {
@@ -93,6 +120,13 @@ export default class OmglolPublish extends Plugin {
       });
       
       this.addRibbonIcon("image-plus", "Upload photo to some.pics", async () => {
+        // A picture note is already on some.pics: send the note's changes instead of uploading again.
+        const active = this.app.workspace.getActiveFile();
+        if (active && this.picsUploader?.picIdForActiveNote()) {
+          await this.picsUploader.publishPicNote(active);
+          return;
+        }
+
         const ctx = this.picsUploader?.resolveImageFromContext();
 
         if (!ctx) {
@@ -117,9 +151,25 @@ export default class OmglolPublish extends Plugin {
 
 
       this.addCommand({
+        id: "reload-pic-note",
+        name: "Reload picture note from some.pics",
+        checkCallback: (checking) => {
+          const active = this.app.workspace.getActiveFile();
+          if (!active || !this.picsUploader?.picIdForActiveNote()) return false;
+          if (!checking) void this.picsUploader.reloadPicNote(active);
+          return true;
+        },
+      });
+
+      this.addCommand({
         id: "upload-pic",
         name: "Upload image to some.pics",
         checkCallback: (checking) => {
+          const active = this.app.workspace.getActiveFile();
+          if (active && this.picsUploader?.picIdForActiveNote()) {
+            if (!checking) void this.picsUploader.publishPicNote(active);
+            return true;
+          }
           const ctx = this.picsUploader?.resolveImageFromContext();
           if (ctx) {
             if (!checking) {
@@ -140,6 +190,25 @@ export default class OmglolPublish extends Plugin {
           return false;
         },
       });
+
+      // Pick a photo from the computer or phone and upload it without adding it to the vault.
+      this.addCommand({
+        id: "upload-pic-from-device",
+        name: "Upload photo from this device to some.pics",
+        callback: () => {
+          const input = activeDocument.body.createEl("input", {
+            attr: { type: "file", accept: "image/*" },
+            cls: "somepics-file-picker",
+          });
+          input.addEventListener("change", () => {
+            const picked = input.files?.[0];
+            input.remove();
+            if (picked) new PicUploadModal(this.app, this.picsUploader!, null, undefined, { localFile: picked }).open();
+          });
+          input.addEventListener("cancel", () => input.remove());
+          input.click();
+        },
+      });
     }
 
     // Command: edit metadata if cursor is on a some.pics link
@@ -147,6 +216,12 @@ export default class OmglolPublish extends Plugin {
       id: "edit-somepics-metadata",
       name: "Edit some.pics image metadata",
       callback: async () => {
+        const notePicId = this.picsUploader?.picIdForActiveNote();
+        if (notePicId) {
+          await this.picsUploader?.openEditModal(notePicId);
+          return;
+        }
+
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         if (!view) {
           new Notice("No active editor");
@@ -200,12 +275,18 @@ export default class OmglolPublish extends Plugin {
           idMatch = foundUrl.match(cdnPattern);
         }
 
-        if (!idMatch) {
+        // Page links: username.some.pics/<id>, or your own base URL
+        let picId = idMatch?.[1] ?? null;
+        const base = this.settings.picsBaseUrl?.trim().replace(/\/+$/, "");
+        if (!picId && (/\.some\.pics\//i.test(foundUrl) || (base && foundUrl.startsWith(`${base}/`)))) {
+          picId = PicNotes.idFromUrl(foundUrl);
+        }
+
+        if (!picId) {
           new Notice("No some.pics link found here.");
           return;
         }
 
-        const picId = idMatch[1];
         await this.picsUploader?.openEditModal(picId);
       },
     });
@@ -225,7 +306,7 @@ export default class OmglolPublish extends Plugin {
           link.addEventListener("click", (evt) => {
             evt.preventDefault();
             evt.stopPropagation(); // <-- stop Obsidian from opening/creating a file
-            this.picsUploader?.openEditModal(picId);
+            void this.picsUploader?.openEditModal(picId);
           });
         }
       });
@@ -289,6 +370,8 @@ export default class OmglolPublish extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // ChatGPT alt text was removed; don't keep an old API key around.
+    delete (this.settings as { chatgptApiKey?: string }).chatgptApiKey;
   }
 
   async saveSettings() {

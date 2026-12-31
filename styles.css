@@ -10,8 +10,7 @@
 }
 
 /* === some.pics modal mobile scroll fix === */
-.modal.mod-prompt .modal-content,
-.modal .modal-content {
+.omg-modal .modal-content {
   max-height: 80vh;       
   overflow-y: auto;         
   overscroll-behavior: contain;
@@ -45,8 +44,7 @@
 
 /* Extra bottom padding for mobile keyboards */
 @media (max-width: 600px) {
-  .modal.mod-prompt .modal-content,
-  .modal .modal-content {
+  .omg-modal .modal-content {
     padding-bottom: calc(6rem + env(safe-area-inset-bottom));
   }
 }
@@ -64,7 +62,7 @@
 
 
 /* Optional: improve spacing of settings for readability */
-.modal .setting-item {
+.omg-modal .setting-item {
   margin-bottom: 0.75rem;
 }
 
@@ -90,4 +88,67 @@
 .omg-confirm-modal .modal-button-container {
   display: flex;
   gap: 0.5rem;
+}
+
+/* === Mastodon post preview === */
+.omg-mastodon-text {
+  min-height: 8em;
+}
+
+.omg-mastodon-counter {
+  text-align: right;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  margin: 0.25rem 0 0.75rem;
+}
+
+.omg-mastodon-counter.is-over {
+  color: var(--text-error);
+  font-weight: 600;
+}
+
+.omg-mastodon-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.omg-mastodon-image {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.omg-mastodon-image input {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.omg-mastodon-image img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.omg-mastodon-image input:not(:checked) ~ img {
+  opacity: 0.4;
+}
+
+.omg-mastodon-noalt {
+  font-size: 0.75em;
+  color: var(--text-warning);
+}
+
+/* Hidden file input for "Upload photo from this device to some.pics" */
+.somepics-file-picker {
+  display: none;
+}
+
+/* Import folder prompt */
+.omg-import-path-input {
+  width: 100%;
+  margin-bottom: 1em;
 }

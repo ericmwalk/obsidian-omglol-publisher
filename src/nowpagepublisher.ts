@@ -22,7 +22,7 @@ export class NowPagePublisher {
   private addCommand() {
     this.plugin.addCommand({
       id: "publish-now-page",
-      name: "Publish /now Page",
+      name: "Publish /now page",
       callback: () => this.publishActiveNote(),
     });
   }
@@ -69,8 +69,9 @@ export class NowPagePublisher {
   private async confirmPublish(): Promise<boolean> {
     return new Promise((resolve) => {
       const modal = new Modal(this.app);
+      modal.modalEl.addClass("omg-modal");
 
-      modal.titleEl.setText("Confirm /now Page Publish");
+      modal.titleEl.setText("Confirm /now page publish");
 
       modal.contentEl.createEl("p", {
         text: "This will immediately replace your live omg.lol /now page.",
