@@ -2,9 +2,9 @@
 
 ---
 
-## v3.0.0 — 2026-11-13
+## v3.0.0 — 2026-12-31
 
-### Release notes (draft, for the GitHub release)
+### Release notes
 > ### Update on omg.lol
 > - One new button and command that updates whatever the open note already is: weblog configuration, template, profile page, /now page, status.lol bio, status, picture, paste, or weblog post/page. It goes by the note's frontmatter (table in the README)
 > - It only updates; new posts and pastes are still created with Publish to weblog and Publish note to paste.lol
@@ -26,6 +26,7 @@
 > - ChatGPT alt text has been removed
 >
 > ### Also
+> - **Wordwrap**: turn it on under Modules to post a note to [wordwrap.lol](https://wordwrap.lol), update it, or publish, unpublish and delete it from the note
 > - **Keep nested tags private**: tags like `Dogs/Lainey` stay in Obsidian
 > - Fixes: canceling the image warning no longer leaves a note published; template publishing ignores ```` ```html ```` mentioned in text; `entry: template` (lowercase) is recognized
 > - Fixed the plugin failing to load on iPhones and iPads running iOS older than 16.4
@@ -85,6 +86,9 @@
 - Canceling the image warning no longer leaves the note marked `status: published`
 - Publishing a template no longer fails with "No HTML code block found" when the note's text mentions ```` ```html``` ````; only fences at the start of a line count
 - `entry: template` (lowercase) is now recognized as the main template, instead of being published as a separate template named "template"
+
+### Wordwrap
+- New **Wordwrap** module, off by default, with commands to post a note as an entry, update it, publish a draft, unpublish and delete. It can use its own Wordwrap-only API key, and Wordwrap shares to Mastodon itself. The note keeps `wordwrap:`, `wordwrap_url:` and `wordwrap_status:`
 
 ### Housekeeping
 - Weblog post text is built in one place (`composePost`) for single and batch publishing

@@ -104,6 +104,11 @@ It only updates. A note that isn't on omg.lol yet gets a message pointing to **P
 - Wikilinks are turned into links before the paste is created
 - **Paste base URL** for paste links on your own domain
 
+### Wordwrap
+- Off by default; turn it on under Modules and reload the plugin
+- Post a note to [wordwrap.lol](https://wordwrap.lol) and update it from the same note, or publish, unpublish and delete the entry
+- Optional Wordwrap-only API key, default font, and sharing to Mastodon through Wordwrap
+
 ### Other omg.lol pages and settings
 - Publish your `/now` page directly from a note
 - Publish your omg.lol profile web page, including optional custom CSS and HTML `<head>` content
